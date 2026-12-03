@@ -1,0 +1,12 @@
+BasedOnStyle: Google
+ColumnLimit: 100
+IndentWidth: 2
+BreakBeforeBraces: Allman
+AllowShortEnumsOnASingleLine: false
+PenaltyBreakAssignment: 200
+AlignConsecutiveMacros: Consecutive
+AllowShortBlocksOnASingleLine: Empty
+AllowShortFunctionsOnASingleLine: Empty
+IndentCaseLabels: false
+SortIncludes: false
+PointerAlignment: Right

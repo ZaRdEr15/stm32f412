@@ -1,0 +1,16 @@
+{
+  // Ruler to visualize line max length to maintain clean code
+  "editor.rulers": [100],
+
+  // Custom flags passed to clangd language server binary
+  "clangd.arguments": [
+    "--query-driver=C:/arm-gnu-toolchain/bin/arm-none-eabi-gcc.exe",
+
+    // Shows every function signature and parameter type in the 
+    // autocompletion dropdown menu
+    "--completion-style=detailed",
+    
+    // Disable header auto-insertion when using auto-complete
+    "--header-insertion=never"
+  ]
+}

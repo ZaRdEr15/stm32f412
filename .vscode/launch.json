@@ -1,0 +1,22 @@
+{
+    "version": "0.2.0",
+    "configurations": [
+        {
+            "cwd": "${workspaceRoot}",
+            "executable": "${workspaceFolder}/build/stm32f412.elf",
+            "name": "Debug STM32F412G-DISCO",
+            "request": "launch",
+            "svdFile": "${workspaceFolder}/STM32F412.svd",
+            "liveWatch": {
+                "enabled": true,
+                "samplesPerSecond": 4
+            },
+            "type": "cortex-debug",
+            "servertype": "openocd",
+            "configFiles": ["board/stm32f412g-disco.cfg"],
+            "searchDir": [],
+            "runToEntryPoint": "main",
+            "showDevDebugOutput": "none"
+        }
+    ]
+}

@@ -1,0 +1,89 @@
+# Interview task for STM32F412 Discovery Kit on Win 11 for Developer Position @ CodeBridge
+
+---
+
+## Installation
+#### [Install ST-LINK USB driver](https://www.st.com/en/development-tools/stsw-link009.html)
+
+#### Clone the repository and change into the cloned directory:
+   ```bash
+   git clone https://github.com/ZaRdEr15/stm32f412.git
+   cd stm32f412
+   ```
+
+#### Run the setup script (takes ~3 minutes):
+   In **PowerShell (Admin)**, run:
+   ```powershell
+   Set-ExecutionPolicy -ExecutionPolicy RemoteSigned -Scope CurrentUser -Force
+   .\install.ps1
+   ```
+
+#### Close and reopen the terminal for all environment variables (*PATH*) to take effect.
+
+#### Generate the compilation database (*compile_commands.json*):
+   ```powershell
+   .\generate_comp_db.ps1
+   ```
+
+> [!TIP]
+> If you accidentally closed the prompt to install the **clangd** language server in VS Code:
+> Press *Ctrl + Shift + P*, then run **clangd: Download language server** and accept the installation.
+
+## Usage
+### Building Code
+```bash
+make
+```
+
+### Cleaning Build Files
+To remove compiled object files and executables:
+```bash
+make clean
+```
+
+### Flashing to Target Board
+To flash the executable onto the board, run the flash script:
+```powershell
+.\flash.ps1
+```
+
+### Launching Serial Terminal
+Launch a new terminal to monitor serial output:
+```powershell
+.\monitor.ps1 # Press 'Ctrl + c' to close
+```
+
+### Formatting Code
+Highlight code you wish to format, then press **Ctrl + K, Ctrl + F**.
+
+> [!NOTE]
+> Formatting rules are defined in *.clang-format*. Learn more about formatting options in the [Clang documentation.](https://clang.llvm.org/docs/ClangFormatStyleOptions.html)
+
+## Debugging
+1. Connect STM32F412G-DISCO board to PC via USB.
+2. Press **F5** to start debugging.
+
+* Set breakpoints by clicking next to line numbers.
+
+> [!WARNING]
+> **Limit active code breakpoints to 6.** [RM0402](https://www.st.com/resource/en/reference_manual/rm0402-stm32f412-advanced-armbased-32bit-mcus-stmicroelectronics.pdf) (Section 30.12, p. 1126) notes 8 FPB hardware comparators, 6 are allocated for instruction breakpoints and 2 for literal matching/debugger overhead.
+
+* Pause or continue code execution (*F5*), step over (*F10*), step into (*F11*), step out (*Shift+F11*), restart (*Ctrl+Shift+F5*), stop execution (*Shift+F5*) using the debug toolbar.
+* Monitor local and global variables and view the call stack.
+* Inspect hardware registers and bitfields under **XPeripherals** (thanks to [CMSIS System View Description file](https://github.com/cmsis-svd/cmsis-svd-data/blob/main/data/STMicro/STM32F412.svd)).
+* Inspect specific registers by typing their macro definitions into the **Watch** window.
+* Track real-time global or static variable changes using **Cortex Live Watch**.
+
+> [!NOTE]
+> If the execution is paused inside the debugger after stopping debugging session remember to reset the Discovery Kit to continue normal execution. 
+
+## Source Control
+Follow the [Conventional Commits format:](https://gist.github.com/qoomon/5dfcdf8eec66a051ecd85625518cfd13) `<type>: <description>`.  
+
+Example: `feat: add LED initialization`
+
+## Documentation & datasheets
+* [CubeMX User Manual](https://dev.st.com/stm32cube-docs/stm32cubemx/6.18.0/en/docs/markup/CubeMX_UserManual/CubeMX_UserManual_toc.html)
+* [Discovery kit with STM32F412ZG MCU](https://www.st.com/resource/en/user_manual/um2032-discovery-kit-with-stm32f412zg-mcu-stmicroelectronics.pdf)
+* [Description of STM32F4 HAL and low-layer drivers](https://www.st.com/resource/en/user_manual/um1725-description-of-stm32f4-hal-and-lowlayer-drivers-stmicroelectronics.pdf)
+* [STM32F412 advanced Arm®-based 32-bit MCUs](https://www.st.com/resource/en/reference_manual/rm0402-stm32f412-advanced-armbased-32bit-mcus-stmicroelectronics.pdf)
