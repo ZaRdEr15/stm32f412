@@ -21,7 +21,7 @@
 
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
-#include <stdbool.h>
+#include "pwm.h"
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -43,9 +43,7 @@
 TIM_HandleTypeDef htim2;
 
 /* USER CODE BEGIN PV */
-// Default settings for PWM configuration
-static const uint32_t kDefaultPWMFreqHz = 200U;
-static const uint32_t kDefaultPWMDutyPct = 70U;
+
 /* USER CODE END PV */
 
 /* Private function prototypes -----------------------------------------------*/
@@ -53,39 +51,11 @@ void SystemClock_Config(void);
 static void MX_GPIO_Init(void);
 static void MX_TIM2_Init(void);
 /* USER CODE BEGIN PFP */
-static bool PWM_Set_Freq_Duty(uint32_t FreqHz, uint32_t DutyPct);
-static void PWM_Start(void);
+
 /* USER CODE END PFP */
 
 /* Private user code ---------------------------------------------------------*/
 /* USER CODE BEGIN 0 */
-static bool PWM_Set_Freq_Duty(uint32_t FreqHz, uint32_t DutyPct)
-{
-  if ((FreqHz == 0U) || (DutyPct > 100U))
-  {
-    return false;
-  }
-  uint32_t clock_hz = HAL_RCC_GetHCLKFreq();
-  uint32_t total_ticks = clock_hz / FreqHz;
-  if (total_ticks == 0U)  // protect from underflow if 0 - 1
-  {
-    return false;
-  }
-  uint32_t arr = total_ticks - 1U;                  // counter period
-  uint32_t compare = (DutyPct * (arr + 1U)) / 100U;  // pulse
-  __HAL_TIM_SET_AUTORELOAD(&htim2, arr);
-  __HAL_TIM_SET_COMPARE(&htim2, TIM_CHANNEL_1, compare);
-  HAL_TIM_GenerateEvent(&htim2, TIM_EVENTSOURCE_UPDATE);
-  return true;
-}
-
-static void PWM_Start(void)
-{
-  if (HAL_TIM_PWM_Start(&htim2, TIM_CHANNEL_1) != HAL_OK)
-  {
-    Error_Handler();
-  }
-}
 
 /* USER CODE END 0 */
 
@@ -120,8 +90,11 @@ int main(void)
   MX_GPIO_Init();
   MX_TIM2_Init();
   /* USER CODE BEGIN 2 */
-  PWM_Set_Freq_Duty(kDefaultPWMFreqHz, kDefaultPWMDutyPct);
-  PWM_Start();
+  PWM_Set_Freq_Duty(&htim2, kDefaultPWMFreqHz, kDefaultPWMDutyPct);
+  if (PWM_Start(&htim2) != HAL_OK)
+  {
+    Error_Handler();
+  }
   /* USER CODE END 2 */
 
   /* Infinite loop */
