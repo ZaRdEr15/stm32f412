@@ -12,5 +12,6 @@
     
     // Disable header auto-insertion when using auto-complete
     "--header-insertion=never"
-  ]
+  ],
+  "cortex-debug.variableUseNaturalFormat": true
 }

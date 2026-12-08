@@ -88,3 +88,4 @@ Example: `feat: add LED initialization`
 * [Description of STM32F4 HAL and low-layer drivers](https://www.st.com/resource/en/user_manual/um1725-description-of-stm32f4-hal-and-lowlayer-drivers-stmicroelectronics.pdf)
 * [STM32F412 advanced Arm®-based 32-bit MCUs](https://www.st.com/resource/en/reference_manual/rm0402-stm32f412-advanced-armbased-32bit-mcus-stmicroelectronics.pdf)
 * [STM32F412xE STM32F412xG Datasheet](https://www.st.com/resource/en/datasheet/stm32f412ce.pdf)
+* [STM32F412G-DISCO Schematic](https://www.st.com/resource/en/schematic_pack/mb1209-f412zgt6-d04_schematic.pdf)

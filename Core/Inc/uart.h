@@ -34,6 +34,7 @@ typedef struct
 /* Exported functions prototypes ---------------------------------------------*/
 HAL_StatusTypeDef UART_Arm_Rcv_Int(UART_HandleTypeDef *huart);
 CmdTypeDef UART_Parse_Cmd(void);
+void UART_Set_Last_PWM(uint32_t FreqHz, uint32_t DutyPct);
 
 /* Private defines -----------------------------------------------------------*/
 

@@ -23,6 +23,7 @@
 /* USER CODE BEGIN Includes */
 #include "pwm.h"
 #include "uart.h"
+#include "quadspi.h"
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -32,7 +33,7 @@
 
 /* Private define ------------------------------------------------------------*/
 /* USER CODE BEGIN PD */
-
+#define FLASH_EMPTY_U32 0xFFFFFFFFUL
 /* USER CODE END PD */
 
 /* Private macro -------------------------------------------------------------*/
@@ -41,6 +42,8 @@
 /* USER CODE END PM */
 
 /* Private variables ---------------------------------------------------------*/
+QSPI_HandleTypeDef hqspi;
+
 TIM_HandleTypeDef htim2;
 
 UART_HandleTypeDef huart2;
@@ -54,6 +57,7 @@ void SystemClock_Config(void);
 static void MX_GPIO_Init(void);
 static void MX_TIM2_Init(void);
 static void MX_USART2_UART_Init(void);
+static void MX_QUADSPI_Init(void);
 /* USER CODE BEGIN PFP */
 
 /* USER CODE END PFP */
@@ -94,8 +98,26 @@ int main(void)
   MX_GPIO_Init();
   MX_TIM2_Init();
   MX_USART2_UART_Init();
+  MX_QUADSPI_Init();
   /* USER CODE BEGIN 2 */
-  PWM_Set_Freq_Duty(&htim2, kDefaultPWMFreqHz, kDefaultPWMDutyPct);
+  uint32_t stored_freq_hz = FLASH_EMPTY_U32;
+  uint32_t stored_duty_pct = FLASH_EMPTY_U32;
+  if (QSPI_Flash_ReadPWMSettings(&hqspi, &stored_freq_hz, &stored_duty_pct) != HAL_OK)
+  {
+    Error_Handler();
+  }
+  if ((stored_freq_hz == FLASH_EMPTY_U32) || (stored_duty_pct == FLASH_EMPTY_U32) ||
+      (stored_freq_hz == 0U) || (stored_duty_pct > 100U))
+  {
+    stored_freq_hz = kDefaultPWMFreqHz;
+    stored_duty_pct = kDefaultPWMDutyPct;
+    if (QSPI_Flash_WritePWMSettings(&hqspi, stored_freq_hz, stored_duty_pct) != HAL_OK)
+    {
+      Error_Handler();
+    }
+  }
+  UART_Set_Last_PWM(stored_freq_hz, stored_duty_pct);
+  PWM_Set_Freq_Duty(&htim2, stored_freq_hz, stored_duty_pct);
   if (PWM_Start(&htim2) != HAL_OK)
   {
     Error_Handler();
@@ -113,7 +135,18 @@ int main(void)
     CmdTypeDef cmd = UART_Parse_Cmd();
     if (cmd.IsReset)
     {
-      PWM_Set_Freq_Duty(&htim2, cmd.FreqHz, cmd.DutyPct);
+      if (PWM_Set_Freq_Duty(&htim2, cmd.FreqHz, cmd.DutyPct) != PWM_OK)
+      {
+        continue;
+      }
+      if ((cmd.FreqHz != stored_freq_hz) || (cmd.DutyPct != stored_duty_pct))
+      {
+        if (QSPI_Flash_WritePWMSettings(&hqspi, cmd.FreqHz, cmd.DutyPct) == HAL_OK)
+        {
+          stored_freq_hz = cmd.FreqHz;
+          stored_duty_pct = cmd.DutyPct;
+        }
+      }
     }
     /* USER CODE END WHILE */
 
@@ -161,6 +194,41 @@ void SystemClock_Config(void)
   {
     Error_Handler();
   }
+}
+
+/**
+  * @brief QUADSPI Initialization Function
+  * @param None
+  * @retval None
+  */
+static void MX_QUADSPI_Init(void)
+{
+
+  /* USER CODE BEGIN QUADSPI_Init 0 */
+
+  /* USER CODE END QUADSPI_Init 0 */
+
+  /* USER CODE BEGIN QUADSPI_Init 1 */
+
+  /* USER CODE END QUADSPI_Init 1 */
+  /* QUADSPI parameter configuration*/
+  hqspi.Instance = QUADSPI;
+  hqspi.Init.ClockPrescaler = 0;
+  hqspi.Init.FifoThreshold = 4;
+  hqspi.Init.SampleShifting = QSPI_SAMPLE_SHIFTING_NONE;
+  hqspi.Init.FlashSize = 23;
+  hqspi.Init.ChipSelectHighTime = QSPI_CS_HIGH_TIME_2_CYCLE;
+  hqspi.Init.ClockMode = QSPI_CLOCK_MODE_0;
+  hqspi.Init.FlashID = QSPI_FLASH_ID_1;
+  hqspi.Init.DualFlash = QSPI_DUALFLASH_DISABLE;
+  if (HAL_QSPI_Init(&hqspi) != HAL_OK)
+  {
+    Error_Handler();
+  }
+  /* USER CODE BEGIN QUADSPI_Init 2 */
+
+  /* USER CODE END QUADSPI_Init 2 */
+
 }
 
 /**
@@ -267,7 +335,10 @@ static void MX_GPIO_Init(void)
   /* USER CODE END MX_GPIO_Init_1 */
 
   /* GPIO Ports Clock Enable */
+  __HAL_RCC_GPIOF_CLK_ENABLE();
   __HAL_RCC_GPIOA_CLK_ENABLE();
+  __HAL_RCC_GPIOB_CLK_ENABLE();
+  __HAL_RCC_GPIOG_CLK_ENABLE();
 
   /* USER CODE BEGIN MX_GPIO_Init_2 */
 

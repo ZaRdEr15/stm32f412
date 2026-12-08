@@ -123,3 +123,15 @@ CmdTypeDef UART_Parse_Cmd(void)
   gCmdReady = false;
   return cmd;
 }
+
+/**
+  * @brief Update last-known PWM settings in the UART module
+  * @param FreqHz PWM signal frequency in Hertz
+  * @param DutyPct PWM signal duty cycle in percentage (0-100)
+  * @retval None
+  */
+void UART_Set_Last_PWM(uint32_t FreqHz, uint32_t DutyPct)
+{
+  gLastFreqHz = FreqHz;
+  gLastDutyPct = DutyPct;
+}
