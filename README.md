@@ -41,17 +41,24 @@ To remove compiled object files and executables:
 make clean
 ```
 
-### Flashing to Target Board
+### Flashing to Target Board (connect to CN6 connector via USB)
 To flash the executable onto the board, run the flash script:
 ```powershell
 .\flash.ps1
 ```
 
-### Launching Serial Terminal
+### Launching Serial Terminal (connect to CN6 connector via USB)
 Launch a new terminal to monitor serial output:
 ```powershell
 .\monitor.ps1 # Press 'Ctrl + c' to close
 ```
+
+### Controlling PWM via UART
+Once `.\monitor.ps1` is open, send commands over UART (supports *Backspace* erasing before pressing *Enter*):
+- `PWM <freq_hz> <duty_pct>`: Stage frequency in Hz and duty cycle (0-100%), e.g. `PWM 20 50`.
+- `PWM RESET`: Apply staged settings to **TIM2** (which controls **PA5/LD9**) and save them to QSPI flash if changed.
+
+If the flash sector has not been written yet, the default PWM settings are **200 Hz** and **70%**.
 
 ### Formatting Code
 Highlight code you wish to format, then press **Ctrl + K, Ctrl + F**.
@@ -60,7 +67,7 @@ Highlight code you wish to format, then press **Ctrl + K, Ctrl + F**.
 > Formatting rules are defined in *.clang-format*. Learn more about formatting options in the [Clang documentation.](https://clang.llvm.org/docs/ClangFormatStyleOptions.html)
 
 ## Debugging
-1. Connect STM32F412G-DISCO board to PC via USB.
+1. Connect STM32F412G-DISCO board to PC via USB to CN6 connector.
 2. Press **F5** to start debugging.
 
 * Set breakpoints by clicking next to line numbers.

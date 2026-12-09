@@ -49,7 +49,8 @@ TIM_HandleTypeDef htim2;
 UART_HandleTypeDef huart2;
 
 /* USER CODE BEGIN PV */
-
+static uint32_t gStoredFreqHz = FLASH_EMPTY_U32;
+static uint32_t gStoredDutyPct = FLASH_EMPTY_U32;
 /* USER CODE END PV */
 
 /* Private function prototypes -----------------------------------------------*/
@@ -64,7 +65,58 @@ static void MX_QUADSPI_Init(void);
 
 /* Private user code ---------------------------------------------------------*/
 /* USER CODE BEGIN 0 */
-
+/**
+  * @brief Run the command depending on the operation
+  * @param cmd Command to run with parameters and operation type
+  * @retval None
+  */
+static void RunCmdOperation(CmdTypeDef cmd)
+{
+  switch (cmd.Op)
+  {
+  case CMD_OP_PWM_SETTING:
+  UART_SendMsg(&huart2, "OK: PWM settings staged\r\n");
+    break;
+  case CMD_OP_PWM_RESET:
+  {
+    PWMStatusTypeDef status = PWM_Set_Freq_Duty(&htim2, cmd.FreqHz, cmd.DutyPct);
+    if (status != PWM_OK)
+    {
+      if (status == PWM_ERR_FREQ_ZERO)
+      {
+        UART_SendMsg(&huart2, "ERROR: PWM frequency can't be 0\r\n");
+      }
+      else if (status == PWM_ERR_FREQ_TOO_HIGH)
+      {
+        UART_SendMsg(&huart2, "ERROR: PWM frequency too high\r\n");
+      }
+      else if (status == PWM_ERR_INVALID_DUTY)
+      {
+        UART_SendMsg(&huart2, "ERROR: PWM duty cycle incorrect (must be 0..100)\r\n");
+      }
+      break;
+    }
+    if ((cmd.FreqHz != gStoredFreqHz) || (cmd.DutyPct != gStoredDutyPct))
+    {
+      if (QSPI_Flash_WritePWMSettings(&hqspi, cmd.FreqHz, cmd.DutyPct) == HAL_OK)
+      {
+        gStoredFreqHz = cmd.FreqHz;
+        gStoredDutyPct = cmd.DutyPct;
+        UART_SendMsg(&huart2, "OK: PWM settings applied and saved to flash\r\n");
+      }
+      else
+      {
+        UART_SendMsg(&huart2, "ERROR: Flash write failed\r\n");
+      }
+    }
+    else
+    {
+      UART_SendMsg(&huart2, "OK: PWM settings applied (unchanged)\r\n");
+    }
+    break;
+  }
+  }
+}
 /* USER CODE END 0 */
 
 /**
@@ -100,29 +152,30 @@ int main(void)
   MX_USART2_UART_Init();
   MX_QUADSPI_Init();
   /* USER CODE BEGIN 2 */
-  uint32_t stored_freq_hz = FLASH_EMPTY_U32;
-  uint32_t stored_duty_pct = FLASH_EMPTY_U32;
-  if (QSPI_Flash_ReadPWMSettings(&hqspi, &stored_freq_hz, &stored_duty_pct) != HAL_OK)
+  if (QSPI_Flash_ReadPWMSettings(&hqspi, &gStoredFreqHz, &gStoredDutyPct) != HAL_OK)
   {
     Error_Handler();
   }
-  if ((stored_freq_hz == FLASH_EMPTY_U32) || (stored_duty_pct == FLASH_EMPTY_U32) ||
-      (stored_freq_hz == 0U) || (stored_duty_pct > 100U))
+  if ((gStoredFreqHz == FLASH_EMPTY_U32) || (gStoredDutyPct == FLASH_EMPTY_U32) ||
+      (gStoredFreqHz == 0U) || (gStoredDutyPct > 100U))
   {
-    stored_freq_hz = kDefaultPWMFreqHz;
-    stored_duty_pct = kDefaultPWMDutyPct;
-    if (QSPI_Flash_WritePWMSettings(&hqspi, stored_freq_hz, stored_duty_pct) != HAL_OK)
+    gStoredFreqHz = kDefaultPWMFreqHz;
+    gStoredDutyPct = kDefaultPWMDutyPct;
+    if (QSPI_Flash_WritePWMSettings(&hqspi, gStoredFreqHz, gStoredDutyPct) != HAL_OK)
     {
       Error_Handler();
     }
   }
-  UART_Set_Last_PWM(stored_freq_hz, stored_duty_pct);
-  PWM_Set_Freq_Duty(&htim2, stored_freq_hz, stored_duty_pct);
+  UART_Set_Last_PWM(gStoredFreqHz, gStoredDutyPct);
+  if (PWM_Set_Freq_Duty(&htim2, gStoredFreqHz, gStoredDutyPct) != PWM_OK)
+  {
+    Error_Handler();
+  }
   if (PWM_Start(&htim2) != HAL_OK)
   {
     Error_Handler();
   }
-  if (UART_Arm_Rcv_Int(&huart2))
+  if (UART_Arm_Rcv_Int(&huart2) != HAL_OK)
   {
     Error_Handler();
   }
@@ -132,21 +185,20 @@ int main(void)
   /* USER CODE BEGIN WHILE */
   while (1)
   {
-    CmdTypeDef cmd = UART_Parse_Cmd();
-    if (cmd.IsReset)
+    CmdTypeDef cmd = {0};
+    switch (UART_Parse_Cmd(&cmd))
     {
-      if (PWM_Set_Freq_Duty(&htim2, cmd.FreqHz, cmd.DutyPct) != PWM_OK)
-      {
-        continue;
-      }
-      if ((cmd.FreqHz != stored_freq_hz) || (cmd.DutyPct != stored_duty_pct))
-      {
-        if (QSPI_Flash_WritePWMSettings(&hqspi, cmd.FreqHz, cmd.DutyPct) == HAL_OK)
-        {
-          stored_freq_hz = cmd.FreqHz;
-          stored_duty_pct = cmd.DutyPct;
-        }
-      }
+    case CMD_NO_DATA:
+      break; // Wait for data
+    case CMD_OK:
+      RunCmdOperation(cmd);
+      break;
+    case CMD_ERR_OVERFLOW:
+      UART_SendMsg(&huart2, "ERROR: Overflow\r\n");
+      break;
+    case CMD_ERR_INVALID:
+      UART_SendMsg(&huart2, "ERROR: Invalid command\r\n");
+      break;
     }
     /* USER CODE END WHILE */
 

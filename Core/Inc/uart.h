@@ -20,12 +20,26 @@ extern "C" {
 #include <stdbool.h>
 
 /* Exported types ------------------------------------------------------------*/
+typedef enum
+{
+  CMD_OP_PWM_SETTING = 0U,
+  CMD_OP_PWM_RESET = 1U,
+} CmdOperationTypeDef;
+
 typedef struct
 {
+  CmdOperationTypeDef Op;
   uint32_t FreqHz;
   uint32_t DutyPct;
-  bool IsReset;
 } CmdTypeDef;
+
+typedef enum
+{
+  CMD_NO_DATA = 0U,
+  CMD_OK = 1U,
+  CMD_ERR_OVERFLOW = 2U,
+  CMD_ERR_INVALID = 3U,
+} CmdStatusTypeDef;
 
 /* Exported constants --------------------------------------------------------*/
 
@@ -33,8 +47,9 @@ typedef struct
 
 /* Exported functions prototypes ---------------------------------------------*/
 HAL_StatusTypeDef UART_Arm_Rcv_Int(UART_HandleTypeDef *huart);
-CmdTypeDef UART_Parse_Cmd(void);
+CmdStatusTypeDef UART_Parse_Cmd(CmdTypeDef *cmd);
 void UART_Set_Last_PWM(uint32_t FreqHz, uint32_t DutyPct);
+void UART_SendMsg(UART_HandleTypeDef *huart, const char *msg);
 
 /* Private defines -----------------------------------------------------------*/
 
