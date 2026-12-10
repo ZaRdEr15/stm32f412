@@ -32,7 +32,7 @@
 ## Usage
 ### Building Code
 ```bash
-make
+make -j $env:NUMBER_OF_PROCESSORS
 ```
 
 ### Cleaning Build Files
@@ -48,17 +48,24 @@ To flash the executable onto the board, run the flash script:
 ```
 
 ### Launching Serial Terminal (connect to CN6 connector via USB)
-Launch a new terminal to monitor serial output:
+Launch a new terminal to monitor serial output and send commands (press *Enter* to send, *Backspace* to erase):
 ```powershell
 .\monitor.ps1 # Press 'Ctrl + c' to close
 ```
 
 ### Controlling PWM via UART
-Once `.\monitor.ps1` is open, send commands over UART (supports *Backspace* erasing before pressing *Enter*):
+With `.\monitor.ps1` running, send commands over UART:
 - `PWM <freq_hz> <duty_pct>`: Stage frequency in Hz and duty cycle (0-100%), e.g. `PWM 20 50`.
 - `PWM RESET`: Apply staged settings to **TIM2** (which controls **PA5/LD9**) and save them to QSPI flash if changed.
 
 If the flash sector has not been written yet, the default PWM settings are **200 Hz** and **70%**.
+
+### Controlling ADC via UART
+With `.\monitor.ps1` running, send commands over UART:
+- `ADC START`: Starts continuous ADC reading of internal temperature sensor on **ADC1_IN18** and transmits via UART, e.g. `ADC Temp Reading: 23.6 deg C`. Saves state to QSPI flash if changed.
+- `ADC STOP`: Stops the continuous ADC reading. Saves state to QSPI flash if changed.
+
+If you start typing a new command, periodic ADC printing is temporarily paused until the command is erased or *Enter* is pressed. 
 
 ### Formatting Code
 Highlight code you wish to format, then press **Ctrl + K, Ctrl + F**.

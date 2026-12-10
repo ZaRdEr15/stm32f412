@@ -24,6 +24,8 @@ typedef enum
 {
   CMD_OP_PWM_SETTING = 0U,
   CMD_OP_PWM_RESET = 1U,
+  CMD_OP_ADC_START = 2U,
+  CMD_OP_ADC_STOP = 3U,
 } CmdOperationTypeDef;
 
 typedef struct
@@ -50,6 +52,7 @@ HAL_StatusTypeDef UART_Arm_Rcv_Int(UART_HandleTypeDef *huart);
 CmdStatusTypeDef UART_Parse_Cmd(CmdTypeDef *cmd);
 void UART_Set_Last_PWM(uint32_t FreqHz, uint32_t DutyPct);
 void UART_SendMsg(UART_HandleTypeDef *huart, const char *msg);
+bool UART_InputInProgress(void);
 
 /* Private defines -----------------------------------------------------------*/
 

@@ -21,6 +21,7 @@
 #define CMD_READ            0x03U
 
 #define PWM_SECTOR_ADDR 0x00FFF000U
+#define ADC_SECTOR_ADDR 0x00FFE000U
 
 /* Private macro -------------------------------------------------------------*/
 
@@ -180,6 +181,93 @@ HAL_StatusTypeDef QSPI_Flash_WritePWMSettings(QSPI_HandleTypeDef *hqspi, uint32_
     return HAL_ERROR;
   }
   if (HAL_QSPI_Transmit(hqspi, raw, HAL_QSPI_TIMEOUT_DEFAULT_VALUE) != HAL_OK)
+  {
+    return HAL_ERROR;
+  }
+  return QSPI_WaitWhileBusy(hqspi, 500U);
+}
+
+/**
+  * @brief Read ADC continuous mode state stored in flash memory
+  * @param hqspi QSPI handle
+  * @param AdcContinuous Output for saved continous state
+  * @retval HAL status
+  */
+HAL_StatusTypeDef QSPI_Flash_ReadADCCont(QSPI_HandleTypeDef *hqspi, bool *AdcContinuous)
+{
+  if ((hqspi == NULL) || (AdcContinuous == NULL))
+  {
+    return HAL_ERROR;
+  }
+  uint8_t raw;
+  QSPI_CommandTypeDef cmd = {0};
+  cmd.InstructionMode = QSPI_INSTRUCTION_1_LINE;
+  cmd.Instruction = CMD_READ;
+  cmd.AddressMode = QSPI_ADDRESS_1_LINE;
+  cmd.AddressSize = QSPI_ADDRESS_24_BITS;
+  cmd.Address = ADC_SECTOR_ADDR;
+  cmd.DataMode = QSPI_DATA_1_LINE;
+  cmd.NbData = 1U;
+  if (HAL_QSPI_Command(hqspi, &cmd, HAL_QSPI_TIMEOUT_DEFAULT_VALUE) != HAL_OK)
+  {
+    return HAL_ERROR;
+  }
+  if (HAL_QSPI_Receive(hqspi, &raw, HAL_QSPI_TIMEOUT_DEFAULT_VALUE) != HAL_OK)
+  {
+    return HAL_ERROR;
+  }
+  *AdcContinuous = raw == 0x01U;
+  return HAL_OK;
+}
+
+/**
+  * @brief Write ADC continuous state to flash memory
+  * @param hqspi QSPI handle
+  * @param AdcContinuous ADC continuous state to be stored
+  * @retval HAL status
+  */
+HAL_StatusTypeDef QSPI_Flash_WriteADCCont(QSPI_HandleTypeDef *hqspi, bool AdcContinuous)
+{
+  if (hqspi == NULL)
+  {
+    return HAL_ERROR;
+  }
+  uint8_t raw = (int)AdcContinuous ? 0x01U : 0x00U;
+  if (QSPI_WriteEnable(hqspi) != HAL_OK)
+  {
+    return HAL_ERROR;
+  }
+  QSPI_CommandTypeDef erase_cmd = {0};
+  erase_cmd.InstructionMode = QSPI_INSTRUCTION_1_LINE;
+  erase_cmd.Instruction = CMD_SECTOR_ERASE_4K;
+  erase_cmd.AddressMode = QSPI_ADDRESS_1_LINE;
+  erase_cmd.AddressSize = QSPI_ADDRESS_24_BITS;
+  erase_cmd.Address = ADC_SECTOR_ADDR;
+  if (HAL_QSPI_Command(hqspi, &erase_cmd, HAL_QSPI_TIMEOUT_DEFAULT_VALUE) != HAL_OK)
+  {
+    return HAL_ERROR;
+  }
+  if (QSPI_WaitWhileBusy(hqspi, 2000U) != HAL_OK)
+  {
+    return HAL_TIMEOUT;
+  }
+  if (QSPI_WriteEnable(hqspi) != HAL_OK)
+  {
+    return HAL_ERROR;
+  }
+  QSPI_CommandTypeDef prog_cmd = {0};
+  prog_cmd.InstructionMode = QSPI_INSTRUCTION_1_LINE;
+  prog_cmd.Instruction = CMD_PAGE_PROGRAM;
+  prog_cmd.AddressMode = QSPI_ADDRESS_1_LINE;
+  prog_cmd.AddressSize = QSPI_ADDRESS_24_BITS;
+  prog_cmd.Address = ADC_SECTOR_ADDR;
+  prog_cmd.DataMode = QSPI_DATA_1_LINE;
+  prog_cmd.NbData = 1U;
+  if (HAL_QSPI_Command(hqspi, &prog_cmd, HAL_QSPI_TIMEOUT_DEFAULT_VALUE) != HAL_OK)
+  {
+    return HAL_ERROR;
+  }
+  if (HAL_QSPI_Transmit(hqspi, &raw, HAL_QSPI_TIMEOUT_DEFAULT_VALUE) != HAL_OK)
   {
     return HAL_ERROR;
   }

@@ -24,6 +24,8 @@
 #include "pwm.h"
 #include "uart.h"
 #include "quadspi.h"
+#include "adc.h"
+#include <stdio.h>
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -33,7 +35,8 @@
 
 /* Private define ------------------------------------------------------------*/
 /* USER CODE BEGIN PD */
-#define FLASH_EMPTY_U32 0xFFFFFFFFUL
+#define FLASH_EMPTY_U32  0xFFFFFFFFUL
+#define TEMP_MSG_MAX_LEN 40U
 /* USER CODE END PD */
 
 /* Private macro -------------------------------------------------------------*/
@@ -42,6 +45,8 @@
 /* USER CODE END PM */
 
 /* Private variables ---------------------------------------------------------*/
+ADC_HandleTypeDef hadc1;
+
 QSPI_HandleTypeDef hqspi;
 
 TIM_HandleTypeDef htim2;
@@ -51,6 +56,10 @@ UART_HandleTypeDef huart2;
 /* USER CODE BEGIN PV */
 static uint32_t gStoredFreqHz = FLASH_EMPTY_U32;
 static uint32_t gStoredDutyPct = FLASH_EMPTY_U32;
+static bool gAdcContinuous = false;
+static uint32_t gLastAdcPrintTick = 0U;
+
+static const uint32_t kAdcPrintIntervalMs = 2000U;
 /* USER CODE END PV */
 
 /* Private function prototypes -----------------------------------------------*/
@@ -59,6 +68,7 @@ static void MX_GPIO_Init(void);
 static void MX_TIM2_Init(void);
 static void MX_USART2_UART_Init(void);
 static void MX_QUADSPI_Init(void);
+static void MX_ADC1_Init(void);
 /* USER CODE BEGIN PFP */
 
 /* USER CODE END PFP */
@@ -75,7 +85,7 @@ static void RunCmdOperation(CmdTypeDef cmd)
   switch (cmd.Op)
   {
   case CMD_OP_PWM_SETTING:
-  UART_SendMsg(&huart2, "OK: PWM settings staged\r\n");
+    UART_SendMsg(&huart2, "OK: PWM settings staged\r\n");
     break;
   case CMD_OP_PWM_RESET:
   {
@@ -115,6 +125,94 @@ static void RunCmdOperation(CmdTypeDef cmd)
     }
     break;
   }
+  case CMD_OP_ADC_START:
+    if (gAdcContinuous)
+    {
+      UART_SendMsg(&huart2, "OK: ADC continuous reading already started\r\n");
+      break;
+    }
+    gAdcContinuous = true;
+    gLastAdcPrintTick = HAL_GetTick();  // Full interval before first reading
+    if (QSPI_Flash_WriteADCCont(&hqspi, gAdcContinuous) == HAL_OK)
+    {
+      UART_SendMsg(&huart2, "OK: ADC continuous reading started and saved to flash\r\n");
+    }
+    else
+    {
+      UART_SendMsg(&huart2, "ERROR: Flash write failed\r\n");
+    }
+    break;
+  case CMD_OP_ADC_STOP:
+    if (!gAdcContinuous)
+    {
+      UART_SendMsg(&huart2, "OK: ADC continuous reading already stopped\r\n");
+      break;
+    }
+    gAdcContinuous = false;
+    if (QSPI_Flash_WriteADCCont(&hqspi, gAdcContinuous) == HAL_OK)
+    {
+      UART_SendMsg(&huart2, "OK: ADC continuous reading stopped and saved to flash\r\n");
+    }
+    else
+    {
+      UART_SendMsg(&huart2, "ERROR: Flash write failed\r\n");
+    }
+    break;
+  }
+}
+
+/**
+  * @brief Run continuous ADC reading depending on the issued command
+  * @param None
+  * @retval None
+  */
+static void RunAdcContinuous(void)
+{
+  uint32_t adc_print_tick = HAL_GetTick();
+  if (gAdcContinuous && !UART_InputInProgress() &&((adc_print_tick - gLastAdcPrintTick) >= kAdcPrintIntervalMs))
+  {
+    gLastAdcPrintTick = adc_print_tick;
+    float temp_c = 0.0f;
+    if (ADC_ReadTempCelsius(&hadc1, &temp_c) == ADC_OK)
+    {
+      int32_t tenths = (int32_t)(temp_c * 10.0f);
+      int32_t whole = tenths / 10;
+      int32_t frac = (tenths < 0) ? -(tenths % 10) : tenths % 10;
+      char msg[TEMP_MSG_MAX_LEN];
+      snprintf(msg, sizeof(msg), "ADC Temp Reading: %ld.%ld deg C\r\n", (long)whole, (long)frac);
+      UART_SendMsg(&huart2, msg);
+    }
+    else
+    {
+      UART_SendMsg(&huart2, "ERROR: Temperature sensor reading failed\r\n");
+    }
+  }
+}
+
+/**
+  * @brief Read NOR flash memory to get last saved settings
+  * @param None
+  * @retval None
+  */
+static void ReadFlashMemory(void)
+{
+  if (QSPI_Flash_ReadPWMSettings(&hqspi, &gStoredFreqHz, &gStoredDutyPct) != HAL_OK)
+  {
+    Error_Handler();
+  }
+  if ((gStoredFreqHz == FLASH_EMPTY_U32) || (gStoredDutyPct == FLASH_EMPTY_U32) ||
+      (gStoredFreqHz == 0U) || (gStoredDutyPct > 100U))
+  {
+    gStoredFreqHz = kDefaultPWMFreqHz;
+    gStoredDutyPct = kDefaultPWMDutyPct;
+    if (QSPI_Flash_WritePWMSettings(&hqspi, gStoredFreqHz, gStoredDutyPct) != HAL_OK)
+    {
+      Error_Handler();
+    }
+  }
+  if (QSPI_Flash_ReadADCCont(&hqspi, &gAdcContinuous) != HAL_OK)
+  {
+    Error_Handler();
   }
 }
 /* USER CODE END 0 */
@@ -151,21 +249,9 @@ int main(void)
   MX_TIM2_Init();
   MX_USART2_UART_Init();
   MX_QUADSPI_Init();
+  MX_ADC1_Init();
   /* USER CODE BEGIN 2 */
-  if (QSPI_Flash_ReadPWMSettings(&hqspi, &gStoredFreqHz, &gStoredDutyPct) != HAL_OK)
-  {
-    Error_Handler();
-  }
-  if ((gStoredFreqHz == FLASH_EMPTY_U32) || (gStoredDutyPct == FLASH_EMPTY_U32) ||
-      (gStoredFreqHz == 0U) || (gStoredDutyPct > 100U))
-  {
-    gStoredFreqHz = kDefaultPWMFreqHz;
-    gStoredDutyPct = kDefaultPWMDutyPct;
-    if (QSPI_Flash_WritePWMSettings(&hqspi, gStoredFreqHz, gStoredDutyPct) != HAL_OK)
-    {
-      Error_Handler();
-    }
-  }
+  ReadFlashMemory();
   UART_Set_Last_PWM(gStoredFreqHz, gStoredDutyPct);
   if (PWM_Set_Freq_Duty(&htim2, gStoredFreqHz, gStoredDutyPct) != PWM_OK)
   {
@@ -189,7 +275,7 @@ int main(void)
     switch (UART_Parse_Cmd(&cmd))
     {
     case CMD_NO_DATA:
-      break; // Wait for data
+      break;  // Wait for data
     case CMD_OK:
       RunCmdOperation(cmd);
       break;
@@ -200,6 +286,7 @@ int main(void)
       UART_SendMsg(&huart2, "ERROR: Invalid command\r\n");
       break;
     }
+    RunAdcContinuous();
     /* USER CODE END WHILE */
 
     /* USER CODE BEGIN 3 */
@@ -246,6 +333,58 @@ void SystemClock_Config(void)
   {
     Error_Handler();
   }
+}
+
+/**
+  * @brief ADC1 Initialization Function
+  * @param None
+  * @retval None
+  */
+static void MX_ADC1_Init(void)
+{
+
+  /* USER CODE BEGIN ADC1_Init 0 */
+
+  /* USER CODE END ADC1_Init 0 */
+
+  ADC_ChannelConfTypeDef sConfig = {0};
+
+  /* USER CODE BEGIN ADC1_Init 1 */
+
+  /* USER CODE END ADC1_Init 1 */
+
+  /** Configure the global features of the ADC (Clock, Resolution, Data Alignment and number of conversion)
+  */
+  hadc1.Instance = ADC1;
+  hadc1.Init.ClockPrescaler = ADC_CLOCK_SYNC_PCLK_DIV2;
+  hadc1.Init.Resolution = ADC_RESOLUTION_12B;
+  hadc1.Init.ScanConvMode = DISABLE;
+  hadc1.Init.ContinuousConvMode = DISABLE;
+  hadc1.Init.DiscontinuousConvMode = DISABLE;
+  hadc1.Init.ExternalTrigConvEdge = ADC_EXTERNALTRIGCONVEDGE_NONE;
+  hadc1.Init.ExternalTrigConv = ADC_SOFTWARE_START;
+  hadc1.Init.DataAlign = ADC_DATAALIGN_RIGHT;
+  hadc1.Init.NbrOfConversion = 1;
+  hadc1.Init.DMAContinuousRequests = DISABLE;
+  hadc1.Init.EOCSelection = ADC_EOC_SINGLE_CONV;
+  if (HAL_ADC_Init(&hadc1) != HAL_OK)
+  {
+    Error_Handler();
+  }
+
+  /** Configure for the selected ADC regular channel its corresponding rank in the sequencer and its sample time.
+  */
+  sConfig.Channel = ADC_CHANNEL_TEMPSENSOR;
+  sConfig.Rank = 1;
+  sConfig.SamplingTime = ADC_SAMPLETIME_480CYCLES;
+  if (HAL_ADC_ConfigChannel(&hadc1, &sConfig) != HAL_OK)
+  {
+    Error_Handler();
+  }
+  /* USER CODE BEGIN ADC1_Init 2 */
+
+  /* USER CODE END ADC1_Init 2 */
+
 }
 
 /**

@@ -25,13 +25,39 @@ static char gCmdStr[CMD_MAX_LEN] = {0};
 static uint8_t gCmdStrIdx = 0U;
 volatile static bool gCmdReady = false;
 
+static const size_t kPWMCmdStartLen = 4U;
+static const size_t kPWMCmdResetLen = 9U;
+static const size_t kADCCmdStartLen = 9U;
+static const size_t kADCCmdStopLen = 8U;
+
 static const char kPWMCmdStart[] = "PWM ";
 static const char kPWMCmdReset[] = "PWM RESET";
+static const char kADCCmdStart[] = "ADC START";
+static const char kADCCmdStop[] = "ADC STOP";
 
 static uint32_t gLastFreqHz = 0U;
 static uint32_t gLastDutyPct = 0U;
 
 /* Private function prototypes -----------------------------------------------*/
+
+/* Private functions ---------------------------------------------------------*/
+/**
+  * @brief Check if only whitespace remains until end of string
+  * @param tail Pointer to first character after parsed string
+  * @retval true if only whitespace remain before '\0', otherwise false
+  */
+static bool UART_OnlyTrailingWhitespace(const char *tail)
+{
+  if (tail == NULL)
+  {
+    return false;
+  }
+  while (*tail && isspace((unsigned char)*tail))
+  {
+    tail++;
+  }
+  return (*tail == '\0');
+}
 
 /* External variables --------------------------------------------------------*/
 
@@ -73,7 +99,7 @@ void HAL_UART_RxCpltCallback(UART_HandleTypeDef *huart)
     }
     gCmdStrIdx = 0U;
     gRxByte = '\n';
-    HAL_UART_Transmit(huart, &gRxByte, 1U, 1U);  // Echo back to serial
+    HAL_UART_Transmit(huart, &gRxByte, 1U, 1U);  // Echo back to serial, block briefly
     break;
   case '\b':
   case '\x7f':  // DEL ASCII character
@@ -81,6 +107,7 @@ void HAL_UART_RxCpltCallback(UART_HandleTypeDef *huart)
     {
       gCmdStrIdx--;
       static const char erase_seq[] = "\b \b";
+      // Block briefly
       HAL_UART_Transmit(huart, (uint8_t *)erase_seq, sizeof(erase_seq) - 1U, 1U);
     }
     break;
@@ -88,7 +115,7 @@ void HAL_UART_RxCpltCallback(UART_HandleTypeDef *huart)
     if (gCmdStrIdx < (CMD_MAX_LEN - 1U))
     {
       gCmdStr[gCmdStrIdx++] = gRxByte;
-      HAL_UART_Transmit(huart, &gRxByte, 1U, 1U);  // Echo back to serial
+      HAL_UART_Transmit(huart, &gRxByte, 1U, 1U);  // Echo back to serial, block briefly
     }
     break;
   }
@@ -117,21 +144,18 @@ void HAL_UART_ErrorCallback(UART_HandleTypeDef *huart)
   */
 CmdStatusTypeDef UART_Parse_Cmd(CmdTypeDef *cmd)
 {
+  if (cmd == NULL)
+  {
+    return CMD_ERR_INVALID;
+  }
   if (!gCmdReady)
   {
     return CMD_NO_DATA;
   }
   gCmdReady = false;
-  size_t reset_len = strlen(kPWMCmdReset);
-  size_t start_len = strlen(kPWMCmdStart);
-  if (strncmp(gCmdStr, kPWMCmdReset, reset_len) == 0U)
+  if (strncmp(gCmdStr, kPWMCmdReset, kPWMCmdResetLen) == 0U)
   {
-    const char *tail = gCmdStr + reset_len;
-    while (*tail && isspace((unsigned char)*tail))
-    {
-      tail++;
-    }
-    if (*tail != '\0')
+    if (!UART_OnlyTrailingWhitespace(gCmdStr + kPWMCmdResetLen))
     {
       return CMD_ERR_INVALID;
     }
@@ -140,12 +164,12 @@ CmdStatusTypeDef UART_Parse_Cmd(CmdTypeDef *cmd)
     cmd->DutyPct = gLastDutyPct;
     return CMD_OK;
   }
-  else if (strncmp(gCmdStr, kPWMCmdStart, start_len) == 0U)
+  else if (strncmp(gCmdStr, kPWMCmdStart, kPWMCmdStartLen) == 0U)
   {
     char *end1 = NULL;
     char *end2 = NULL;
     errno = 0;
-    const char *p1 = gCmdStr + start_len;
+    const char *p1 = gCmdStr + kPWMCmdStartLen;
     uint32_t freq_hz = strtoul(p1, &end1, 10);
     if (errno == ERANGE)
     {
@@ -166,18 +190,31 @@ CmdStatusTypeDef UART_Parse_Cmd(CmdTypeDef *cmd)
     {
       return CMD_ERR_INVALID;
     }
-    const char *tail = end2;
-    while (*tail && isspace((unsigned char)*tail))
-    {
-      tail++;
-    }
-    if (*tail != '\0')
+    if (!UART_OnlyTrailingWhitespace(end2))
     {
       return CMD_ERR_INVALID;
     }
     gLastFreqHz = freq_hz;
     gLastDutyPct = duty_pct;
     cmd->Op = CMD_OP_PWM_SETTING;
+    return CMD_OK;
+  }
+  else if (strncmp(gCmdStr, kADCCmdStart, kADCCmdStartLen) == 0U)
+  {
+    if (!UART_OnlyTrailingWhitespace(gCmdStr + kADCCmdStartLen))
+    {
+      return CMD_ERR_INVALID;
+    }
+    cmd->Op = CMD_OP_ADC_START;
+    return CMD_OK;
+  }
+  else if (strncmp(gCmdStr, kADCCmdStop, kADCCmdStopLen) == 0U)
+  {
+    if (!UART_OnlyTrailingWhitespace(gCmdStr + kADCCmdStopLen))
+    {
+      return CMD_ERR_INVALID;
+    }
+    cmd->Op = CMD_OP_ADC_STOP;
     return CMD_OK;
   }
   return CMD_ERR_INVALID;
@@ -208,4 +245,14 @@ void UART_SendMsg(UART_HandleTypeDef *huart, const char *msg)
     return;
   }
   HAL_UART_Transmit(huart, (uint8_t *)msg, (uint16_t)strlen(msg), 50U);
+}
+
+/**
+  * @brief Check if command input is currently in progress
+  * @param None
+  * @retval true if command is being typed currently, otherwise false
+  */
+bool UART_InputInProgress(void)
+{
+  return gCmdStrIdx > 0U;
 }

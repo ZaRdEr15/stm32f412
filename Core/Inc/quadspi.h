@@ -17,6 +17,7 @@ extern "C" {
 #include "stm32f4xx_hal.h"
 
 /* Private includes ----------------------------------------------------------*/
+#include <stdbool.h>
 
 /* Exported types ------------------------------------------------------------*/
 
@@ -29,6 +30,8 @@ HAL_StatusTypeDef QSPI_Flash_ReadPWMSettings(QSPI_HandleTypeDef *hqspi, uint32_t
                                              uint32_t *DutyPct);
 HAL_StatusTypeDef QSPI_Flash_WritePWMSettings(QSPI_HandleTypeDef *hqspi, uint32_t FreqHz,
                                               uint32_t DutyPct);
+HAL_StatusTypeDef QSPI_Flash_ReadADCCont(QSPI_HandleTypeDef *hqspi, bool *AdcContinuous);
+HAL_StatusTypeDef QSPI_Flash_WriteADCCont(QSPI_HandleTypeDef *hqspi, bool AdcContinuous);
 
 /* Private defines -----------------------------------------------------------*/
 
