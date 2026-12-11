@@ -26,6 +26,10 @@ typedef enum
   CMD_OP_PWM_RESET = 1U,
   CMD_OP_ADC_START = 2U,
   CMD_OP_ADC_STOP = 3U,
+  CMD_OP_DAC_SINE_START = 4U,
+  CMD_OP_DAC_SQUARE_START = 5U,
+  CMD_OP_DAC_TRIANGLE_START = 6U,
+  CMD_OP_DAC_STOP = 7U,
 } CmdOperationTypeDef;
 
 typedef struct
@@ -33,6 +37,7 @@ typedef struct
   CmdOperationTypeDef Op;
   uint32_t FreqHz;
   uint32_t DutyPct;
+  uint32_t PeriodMs;
 } CmdTypeDef;
 
 typedef enum

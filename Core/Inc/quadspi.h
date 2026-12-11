@@ -32,6 +32,10 @@ HAL_StatusTypeDef QSPI_Flash_WritePWMSettings(QSPI_HandleTypeDef *hqspi, uint32_
                                               uint32_t DutyPct);
 HAL_StatusTypeDef QSPI_Flash_ReadADCCont(QSPI_HandleTypeDef *hqspi, bool *AdcContinuous);
 HAL_StatusTypeDef QSPI_Flash_WriteADCCont(QSPI_HandleTypeDef *hqspi, bool AdcContinuous);
+HAL_StatusTypeDef QSPI_Flash_ReadDACSettings(QSPI_HandleTypeDef *hqspi, uint8_t *Waveform,
+                                             uint32_t *FreqHz, uint32_t *PeriodMs);
+HAL_StatusTypeDef QSPI_Flash_WriteDACSettings(QSPI_HandleTypeDef *hqspi, uint8_t Waveform,
+                                             uint32_t FreqHz, uint32_t PeriodMs);
 
 /* Private defines -----------------------------------------------------------*/
 

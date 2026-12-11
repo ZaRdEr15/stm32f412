@@ -60,12 +60,30 @@ With `.\monitor.ps1` running, send commands over UART:
 
 If the flash sector has not been written yet, the default PWM settings are **200 Hz** and **70%**.
 
+When Discovery kit resets or repowers, PWM automatically starts with the saved settings restored from QSPI flash.
+
 ### Controlling ADC via UART
 With `.\monitor.ps1` running, send commands over UART:
 - `ADC START`: Starts continuous ADC reading of internal temperature sensor on **ADC1_IN18** and transmits via UART, e.g. `ADC Temp Reading: 23.6 deg C`. Saves state to QSPI flash if changed.
 - `ADC STOP`: Stops the continuous ADC reading. Saves state to QSPI flash if changed.
 
 If you start typing a new command, periodic ADC printing is temporarily paused until the command is erased or *Enter* is pressed. 
+
+When the Discovery kit resets or repowers, continuous ADC reading automatically resumes if it was saved as active in QSPI flash.
+
+### Controlling DAC via UART
+With `.\monitor.ps1` running, send commands over UART:
+- `DAC <SINE|SQUARE|TRIANGLE> <freq_hz> <period_ms>`: Starts 6-bit DAC signal generation for a specified duration, and saves settings to QSPI flash when changed. When period elapses, output stops automatically without writing to QSPI flash. 
+- `DAC STOP`: Stops DAC signal generation and saves stopped state to QSPI flash.
+
+When Discovery kit resets or repowers, saved settings are restored from QSPI flash and DAC signal automatically starts with the same waveform, frequency, and period from the beginning of the period (unless stopped or uninitialized).
+
+> [!NOTE]
+> In order to use the DAC, connect 6-bit R-2R ladder (`b0` LSB to `b5` MSB) to Arduino UNO connector pins:
+
+| **Bit number**            | b0 | b1 | b2 | b3 | b4 | b5 |
+| ------------------------- | -- | -- | -- | -- | -- | -- |
+| **Arduino UNO connector** | D0 | D8 | D7 | D4 | D2 | D1 |
 
 ### Formatting Code
 Highlight code you wish to format, then press **Ctrl + K, Ctrl + F**.

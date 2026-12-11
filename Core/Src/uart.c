@@ -18,6 +18,7 @@
 #define CMD_MAX_LEN 40U
 
 /* Private macro -------------------------------------------------------------*/
+#define STR_LEN(x) (sizeof(x) - 1U)  // Never pass a pointer, e.g. char *
 
 /* Private variables ---------------------------------------------------------*/
 static uint8_t gRxByte = 0U;
@@ -25,15 +26,15 @@ static char gCmdStr[CMD_MAX_LEN] = {0};
 static uint8_t gCmdStrIdx = 0U;
 volatile static bool gCmdReady = false;
 
-static const size_t kPWMCmdStartLen = 4U;
-static const size_t kPWMCmdResetLen = 9U;
-static const size_t kADCCmdStartLen = 9U;
-static const size_t kADCCmdStopLen = 8U;
-
 static const char kPWMCmdStart[] = "PWM ";
 static const char kPWMCmdReset[] = "PWM RESET";
 static const char kADCCmdStart[] = "ADC START";
 static const char kADCCmdStop[] = "ADC STOP";
+static const char kDACCmdStart[] = "DAC ";
+static const char kDACCmdWaveSine[] = "SINE ";
+static const char kDACCmdWaveSquare[] = "SQUARE ";
+static const char kDACCmdWaveTriangle[] = "TRIANGLE ";
+static const char kDACCmdStop[] = "DAC STOP";
 
 static uint32_t gLastFreqHz = 0U;
 static uint32_t gLastDutyPct = 0U;
@@ -57,6 +58,29 @@ static bool UART_OnlyTrailingWhitespace(const char *tail)
     tail++;
   }
   return (*tail == '\0');
+}
+
+/**
+  * @brief Parse unsigned 32-bit integer from a string
+  * @param str Pointer to string to parse
+  * @param end Pointer to pointer to unconverted character
+  * @param out Pointer to store parsed value
+  * @retval Command status
+  */
+static CmdStatusTypeDef UART_ParseU32(const char *str, char **end, uint32_t *out)
+{
+  errno = 0;
+  uint32_t val = strtoul(str, end, 10);
+  if (errno == ERANGE)
+  {
+    return CMD_ERR_OVERFLOW;
+  }
+  if (str == *end)
+  {
+    return CMD_ERR_INVALID;
+  }
+  *out = val;
+  return CMD_OK;
 }
 
 /* External variables --------------------------------------------------------*/
@@ -108,7 +132,7 @@ void HAL_UART_RxCpltCallback(UART_HandleTypeDef *huart)
       gCmdStrIdx--;
       static const char erase_seq[] = "\b \b";
       // Block briefly
-      HAL_UART_Transmit(huart, (uint8_t *)erase_seq, sizeof(erase_seq) - 1U, 1U);
+      HAL_UART_Transmit(huart, (uint8_t *)erase_seq, STR_LEN(erase_seq), 1U);
     }
     break;
   default:
@@ -153,9 +177,9 @@ CmdStatusTypeDef UART_Parse_Cmd(CmdTypeDef *cmd)
     return CMD_NO_DATA;
   }
   gCmdReady = false;
-  if (strncmp(gCmdStr, kPWMCmdReset, kPWMCmdResetLen) == 0U)
+  if (strncmp(gCmdStr, kPWMCmdReset, STR_LEN(kPWMCmdReset)) == 0U)
   {
-    if (!UART_OnlyTrailingWhitespace(gCmdStr + kPWMCmdResetLen))
+    if (!UART_OnlyTrailingWhitespace(gCmdStr + STR_LEN(kPWMCmdReset)))
     {
       return CMD_ERR_INVALID;
     }
@@ -164,31 +188,23 @@ CmdStatusTypeDef UART_Parse_Cmd(CmdTypeDef *cmd)
     cmd->DutyPct = gLastDutyPct;
     return CMD_OK;
   }
-  else if (strncmp(gCmdStr, kPWMCmdStart, kPWMCmdStartLen) == 0U)
+  else if (strncmp(gCmdStr, kPWMCmdStart, STR_LEN(kPWMCmdStart)) == 0U)
   {
     char *end1 = NULL;
     char *end2 = NULL;
-    errno = 0;
-    const char *p1 = gCmdStr + kPWMCmdStartLen;
-    uint32_t freq_hz = strtoul(p1, &end1, 10);
-    if (errno == ERANGE)
+    const char *p1 = gCmdStr + STR_LEN(kPWMCmdStart);
+    uint32_t freq_hz;
+    CmdStatusTypeDef status = UART_ParseU32(p1, &end1, &freq_hz);
+    if (status != CMD_OK)
     {
-      return CMD_ERR_OVERFLOW;
+      return status;
     }
-    if (p1 == end1)
-    {
-      return CMD_ERR_INVALID;
-    }
-    errno = 0;
     const char *p2 = end1;
-    uint32_t duty_pct = strtoul(p2, &end2, 10);
-    if (errno == ERANGE)
+    uint32_t duty_pct;
+    status = UART_ParseU32(p2, &end2, &duty_pct);
+    if (status != CMD_OK)
     {
-      return CMD_ERR_OVERFLOW;
-    }
-    if (p2 == end2)
-    {
-      return CMD_ERR_INVALID;
+      return status;
     }
     if (!UART_OnlyTrailingWhitespace(end2))
     {
@@ -199,22 +215,77 @@ CmdStatusTypeDef UART_Parse_Cmd(CmdTypeDef *cmd)
     cmd->Op = CMD_OP_PWM_SETTING;
     return CMD_OK;
   }
-  else if (strncmp(gCmdStr, kADCCmdStart, kADCCmdStartLen) == 0U)
+  else if (strncmp(gCmdStr, kADCCmdStart, STR_LEN(kADCCmdStart)) == 0U)
   {
-    if (!UART_OnlyTrailingWhitespace(gCmdStr + kADCCmdStartLen))
+    if (!UART_OnlyTrailingWhitespace(gCmdStr + STR_LEN(kADCCmdStart)))
     {
       return CMD_ERR_INVALID;
     }
     cmd->Op = CMD_OP_ADC_START;
     return CMD_OK;
   }
-  else if (strncmp(gCmdStr, kADCCmdStop, kADCCmdStopLen) == 0U)
+  else if (strncmp(gCmdStr, kADCCmdStop, STR_LEN(kADCCmdStop)) == 0U)
   {
-    if (!UART_OnlyTrailingWhitespace(gCmdStr + kADCCmdStopLen))
+    if (!UART_OnlyTrailingWhitespace(gCmdStr + STR_LEN(kADCCmdStop)))
     {
       return CMD_ERR_INVALID;
     }
     cmd->Op = CMD_OP_ADC_STOP;
+    return CMD_OK;
+  }
+  else if (strncmp(gCmdStr, kDACCmdStop, STR_LEN(kDACCmdStop)) == 0U)
+  {
+    if (!UART_OnlyTrailingWhitespace(gCmdStr + STR_LEN(kDACCmdStop)))
+    {
+      return CMD_ERR_INVALID;
+    }
+    cmd->Op = CMD_OP_DAC_STOP;
+    return CMD_OK;
+  }
+  else if (strncmp(gCmdStr, kDACCmdStart, STR_LEN(kDACCmdStart)) == 0U)
+  {
+    const char *wave = gCmdStr + STR_LEN(kDACCmdStart);
+    const char *p1;
+    if (strncmp(wave, kDACCmdWaveSine, STR_LEN(kDACCmdWaveSine)) == 0U)
+    {
+      cmd->Op = CMD_OP_DAC_SINE_START;
+      p1 = wave + STR_LEN(kDACCmdWaveSine);
+    }
+    else if (strncmp(wave, kDACCmdWaveSquare, STR_LEN(kDACCmdWaveSquare)) == 0U)
+    {
+      cmd->Op = CMD_OP_DAC_SQUARE_START;
+      p1 = wave + STR_LEN(kDACCmdWaveSquare);
+    }
+    else if (strncmp(wave, kDACCmdWaveTriangle, STR_LEN(kDACCmdWaveTriangle)) == 0U)
+    {
+      cmd->Op = CMD_OP_DAC_TRIANGLE_START;
+      p1 = wave + STR_LEN(kDACCmdWaveTriangle);
+    }
+    else
+    {
+      return CMD_ERR_INVALID;
+    }
+    char *end1 = NULL;
+    char *end2 = NULL;
+    uint32_t freq_hz;
+    CmdStatusTypeDef status = UART_ParseU32(p1, &end1, &freq_hz);
+    if (status != CMD_OK)
+    {
+      return status;
+    }
+    const char *p2 = end1;
+    uint32_t period_ms;
+    status = UART_ParseU32(p2, &end2, &period_ms);
+    if (status != CMD_OK)
+    {
+      return status;
+    }
+    if (!UART_OnlyTrailingWhitespace(end2))
+    {
+      return CMD_ERR_INVALID;
+    }
+    cmd->FreqHz = freq_hz;
+    cmd->PeriodMs = period_ms;
     return CMD_OK;
   }
   return CMD_ERR_INVALID;

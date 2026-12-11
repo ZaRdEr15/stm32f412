@@ -25,6 +25,7 @@
 #include "uart.h"
 #include "quadspi.h"
 #include "adc.h"
+#include "dac.h"
 #include <stdio.h>
 /* USER CODE END Includes */
 
@@ -36,6 +37,7 @@
 /* Private define ------------------------------------------------------------*/
 /* USER CODE BEGIN PD */
 #define FLASH_EMPTY_U32  0xFFFFFFFFUL
+#define FLASH_EMPTY_U8   0xFFU
 #define TEMP_MSG_MAX_LEN 40U
 /* USER CODE END PD */
 
@@ -50,14 +52,21 @@ ADC_HandleTypeDef hadc1;
 QSPI_HandleTypeDef hqspi;
 
 TIM_HandleTypeDef htim2;
+TIM_HandleTypeDef htim5;
 
 UART_HandleTypeDef huart2;
 
 /* USER CODE BEGIN PV */
-static uint32_t gStoredFreqHz = FLASH_EMPTY_U32;
+static uint32_t gStoredPWMFreqHz = FLASH_EMPTY_U32;
 static uint32_t gStoredDutyPct = FLASH_EMPTY_U32;
 static bool gAdcContinuous = false;
 static uint32_t gLastAdcPrintTick = 0U;
+static bool gStoredDACGeneration = false;
+static bool gDacGeneration = false;
+static uint32_t gDACStartTick = 0U;
+static uint32_t gDACPeriodMs = FLASH_EMPTY_U32;
+static uint32_t gDACFreqHz = FLASH_EMPTY_U32;
+static uint8_t gDACWaveform = FLASH_EMPTY_U8;
 
 static const uint32_t kAdcPrintIntervalMs = 2000U;
 /* USER CODE END PV */
@@ -69,12 +78,73 @@ static void MX_TIM2_Init(void);
 static void MX_USART2_UART_Init(void);
 static void MX_QUADSPI_Init(void);
 static void MX_ADC1_Init(void);
+static void MX_TIM5_Init(void);
 /* USER CODE BEGIN PFP */
 
 /* USER CODE END PFP */
 
 /* Private user code ---------------------------------------------------------*/
 /* USER CODE BEGIN 0 */
+/**
+  * @brief Run DAC signal generation
+  * @param Waveform Waveform type (sine|square|triangle)
+  * @param FreqHz DAC signal frequency in Hertz
+  * @param PeriodMs DAC signal duration in milliseconds
+  * @retval None
+  */
+static void RunDacStartSignal(DACWaveformTypeDef Waveform, uint32_t FreqHz, uint32_t PeriodMs)
+{
+  if (gDacGeneration)
+  {
+    UART_SendMsg(&huart2, "OK: DAC signal generation already started\r\n");
+    return;
+  }
+  DACStatusTypeDef status = DAC_StartSignal(&htim5, Waveform, FreqHz, PeriodMs);
+  if (status != DAC_OK)
+  {
+    if (status == DAC_ERR_FREQ_ZERO)
+    {
+      UART_SendMsg(&huart2, "ERROR: DAC frequency can't be 0\r\n");
+    }
+    else if (status == DAC_ERR_FREQ_TOO_HIGH)
+    {
+      UART_SendMsg(&huart2, "ERROR: DAC frequency too high\r\n");
+    }
+    else if (status == DAC_ERR_IT)
+    {
+      UART_SendMsg(&huart2, "ERROR: DAC failed to start\r\n");
+    }
+    else if (status == DAC_ERR_PERIOD_ZERO)
+    {
+      UART_SendMsg(&huart2, "ERROR: DAC period can't be 0\r\n");
+    }
+    return;
+  }
+  bool settings_changed = (Waveform != gDACWaveform) || (FreqHz != gDACFreqHz) ||
+                          (PeriodMs != gDACPeriodMs);
+  gDacGeneration = true;
+  gDACStartTick = HAL_GetTick();
+  gDACWaveform = Waveform;
+  gDACFreqHz = FreqHz;
+  gDACPeriodMs = PeriodMs;
+  if (settings_changed)
+  {
+    if (QSPI_Flash_WriteDACSettings(&hqspi, Waveform, FreqHz, PeriodMs) == HAL_OK)
+    {
+      gStoredDACGeneration = true;
+      UART_SendMsg(&huart2, "OK: DAC signal generation started and setting saved to flash\r\n");
+    }
+    else
+    {
+      UART_SendMsg(&huart2, "ERROR: Flash write failed\r\n");
+    }
+  }
+  else
+  {
+    UART_SendMsg(&huart2, "OK: DAC signal generation started (unchanged)\r\n");
+  }
+}
+
 /**
   * @brief Run the command depending on the operation
   * @param cmd Command to run with parameters and operation type
@@ -106,11 +176,11 @@ static void RunCmdOperation(CmdTypeDef cmd)
       }
       break;
     }
-    if ((cmd.FreqHz != gStoredFreqHz) || (cmd.DutyPct != gStoredDutyPct))
+    if ((cmd.FreqHz != gStoredPWMFreqHz) || (cmd.DutyPct != gStoredDutyPct))
     {
       if (QSPI_Flash_WritePWMSettings(&hqspi, cmd.FreqHz, cmd.DutyPct) == HAL_OK)
       {
-        gStoredFreqHz = cmd.FreqHz;
+        gStoredPWMFreqHz = cmd.FreqHz;
         gStoredDutyPct = cmd.DutyPct;
         UART_SendMsg(&huart2, "OK: PWM settings applied and saved to flash\r\n");
       }
@@ -158,6 +228,65 @@ static void RunCmdOperation(CmdTypeDef cmd)
       UART_SendMsg(&huart2, "ERROR: Flash write failed\r\n");
     }
     break;
+  case CMD_OP_DAC_SINE_START:
+    RunDacStartSignal(DAC_SINE, cmd.FreqHz, cmd.PeriodMs);
+    break;
+  case CMD_OP_DAC_SQUARE_START:
+    RunDacStartSignal(DAC_SQUARE, cmd.FreqHz, cmd.PeriodMs);
+    break;
+  case CMD_OP_DAC_TRIANGLE_START:
+    RunDacStartSignal(DAC_TRIANGLE, cmd.FreqHz, cmd.PeriodMs);
+    break;
+  case CMD_OP_DAC_STOP:
+    if (!gDacGeneration && !gStoredDACGeneration)
+    {
+      UART_SendMsg(&huart2, "OK: DAC signal generation already stopped\r\n");
+      break;
+    }
+    if (DAC_StopSignal(&htim5) != DAC_OK)
+    {
+      UART_SendMsg(&huart2, "ERROR: DAC signal failed to stop\r\n");
+      break;
+    }
+    gDacGeneration = false;
+    gDACWaveform = 0U;
+    gDACFreqHz = 0U;
+    gDACPeriodMs = 0U;
+    if (QSPI_Flash_WriteDACSettings(&hqspi, 0U, 0U, 0U) == HAL_OK)
+    {
+      gStoredDACGeneration = false;
+      UART_SendMsg(&huart2, "OK: DAC signal stopped and saved to flash\r\n");
+    }
+    else
+    {
+      UART_SendMsg(&huart2, "ERROR: Flash write failed\r\n");
+    }
+    break;
+  }
+}
+
+/**
+  * @brief Check DAC period update and stop signal generation if elapsed
+  * @param None
+  * @retval None
+  */
+static void DacUpdatePeriod(void)
+{
+  if (!gDacGeneration || (gDACPeriodMs == 0U))
+  {
+    return;
+  }
+  if ((HAL_GetTick() - gDACStartTick) >= gDACPeriodMs)
+  {
+    if (DAC_StopSignal(&htim5) != DAC_OK)
+    {
+      UART_SendMsg(&huart2, "ERROR: DAC signal failed to stop\r\n");
+    }
+    else
+    {
+      gDacGeneration = false;
+      UART_SendMsg(&huart2, "OK: DAC signal stopped after period elapsed\r\n");
+    }
   }
 }
 
@@ -196,16 +325,16 @@ static void RunAdcContinuous(void)
   */
 static void ReadFlashMemory(void)
 {
-  if (QSPI_Flash_ReadPWMSettings(&hqspi, &gStoredFreqHz, &gStoredDutyPct) != HAL_OK)
+  if (QSPI_Flash_ReadPWMSettings(&hqspi, &gStoredPWMFreqHz, &gStoredDutyPct) != HAL_OK)
   {
     Error_Handler();
   }
-  if ((gStoredFreqHz == FLASH_EMPTY_U32) || (gStoredDutyPct == FLASH_EMPTY_U32) ||
-      (gStoredFreqHz == 0U) || (gStoredDutyPct > 100U))
+  if ((gStoredPWMFreqHz == FLASH_EMPTY_U32) || (gStoredDutyPct == FLASH_EMPTY_U32) ||
+      (gStoredPWMFreqHz == 0U) || (gStoredDutyPct > 100U))
   {
-    gStoredFreqHz = kDefaultPWMFreqHz;
+    gStoredPWMFreqHz = kDefaultPWMFreqHz;
     gStoredDutyPct = kDefaultPWMDutyPct;
-    if (QSPI_Flash_WritePWMSettings(&hqspi, gStoredFreqHz, gStoredDutyPct) != HAL_OK)
+    if (QSPI_Flash_WritePWMSettings(&hqspi, gStoredPWMFreqHz, gStoredDutyPct) != HAL_OK)
     {
       Error_Handler();
     }
@@ -214,6 +343,18 @@ static void ReadFlashMemory(void)
   {
     Error_Handler();
   }
+  if (QSPI_Flash_ReadDACSettings(&hqspi, &gDACWaveform, &gDACFreqHz, &gDACPeriodMs) != HAL_OK)
+  {
+    Error_Handler();
+  }
+  if ((gDACWaveform == FLASH_EMPTY_U8) || (gDACFreqHz == FLASH_EMPTY_U32) ||
+      (gDACPeriodMs == FLASH_EMPTY_U32))
+  {
+    gDACFreqHz = 0U;
+    gDACPeriodMs = 0U;
+  }
+  gDacGeneration = (gDACFreqHz > 0U) ? true : false;
+  gStoredDACGeneration = gDacGeneration;
 }
 /* USER CODE END 0 */
 
@@ -250,10 +391,11 @@ int main(void)
   MX_USART2_UART_Init();
   MX_QUADSPI_Init();
   MX_ADC1_Init();
+  MX_TIM5_Init();
   /* USER CODE BEGIN 2 */
   ReadFlashMemory();
-  UART_Set_Last_PWM(gStoredFreqHz, gStoredDutyPct);
-  if (PWM_Set_Freq_Duty(&htim2, gStoredFreqHz, gStoredDutyPct) != PWM_OK)
+  UART_Set_Last_PWM(gStoredPWMFreqHz, gStoredDutyPct);
+  if (PWM_Set_Freq_Duty(&htim2, gStoredPWMFreqHz, gStoredDutyPct) != PWM_OK)
   {
     Error_Handler();
   }
@@ -264,6 +406,15 @@ int main(void)
   if (UART_Arm_Rcv_Int(&huart2) != HAL_OK)
   {
     Error_Handler();
+  }
+  if (gDacGeneration)
+  {
+    if (DAC_StartSignal(&htim5, gDACWaveform, gDACFreqHz, gDACPeriodMs) != DAC_OK)
+    {
+      Error_Handler();
+    }
+    gDACStartTick = HAL_GetTick();
+    UART_SendMsg(&huart2, "OK: DAC signal generation started from saved settings in flash\r\n");
   }
   /* USER CODE END 2 */
 
@@ -287,6 +438,7 @@ int main(void)
       break;
     }
     RunAdcContinuous();
+    DacUpdatePeriod();
     /* USER CODE END WHILE */
 
     /* USER CODE BEGIN 3 */
@@ -482,6 +634,51 @@ static void MX_TIM2_Init(void)
 }
 
 /**
+  * @brief TIM5 Initialization Function
+  * @param None
+  * @retval None
+  */
+static void MX_TIM5_Init(void)
+{
+
+  /* USER CODE BEGIN TIM5_Init 0 */
+
+  /* USER CODE END TIM5_Init 0 */
+
+  TIM_ClockConfigTypeDef sClockSourceConfig = {0};
+  TIM_MasterConfigTypeDef sMasterConfig = {0};
+
+  /* USER CODE BEGIN TIM5_Init 1 */
+
+  /* USER CODE END TIM5_Init 1 */
+  htim5.Instance = TIM5;
+  htim5.Init.Prescaler = 0;
+  htim5.Init.CounterMode = TIM_COUNTERMODE_UP;
+  htim5.Init.Period = 0;
+  htim5.Init.ClockDivision = TIM_CLOCKDIVISION_DIV1;
+  htim5.Init.AutoReloadPreload = TIM_AUTORELOAD_PRELOAD_ENABLE;
+  if (HAL_TIM_Base_Init(&htim5) != HAL_OK)
+  {
+    Error_Handler();
+  }
+  sClockSourceConfig.ClockSource = TIM_CLOCKSOURCE_INTERNAL;
+  if (HAL_TIM_ConfigClockSource(&htim5, &sClockSourceConfig) != HAL_OK)
+  {
+    Error_Handler();
+  }
+  sMasterConfig.MasterOutputTrigger = TIM_TRGO_RESET;
+  sMasterConfig.MasterSlaveMode = TIM_MASTERSLAVEMODE_DISABLE;
+  if (HAL_TIMEx_MasterConfigSynchronization(&htim5, &sMasterConfig) != HAL_OK)
+  {
+    Error_Handler();
+  }
+  /* USER CODE BEGIN TIM5_Init 2 */
+
+  /* USER CODE END TIM5_Init 2 */
+
+}
+
+/**
   * @brief USART2 Initialization Function
   * @param None
   * @retval None
@@ -521,6 +718,7 @@ static void MX_USART2_UART_Init(void)
   */
 static void MX_GPIO_Init(void)
 {
+  GPIO_InitTypeDef GPIO_InitStruct = {0};
   /* USER CODE BEGIN MX_GPIO_Init_1 */
 
   /* USER CODE END MX_GPIO_Init_1 */
@@ -530,6 +728,19 @@ static void MX_GPIO_Init(void)
   __HAL_RCC_GPIOA_CLK_ENABLE();
   __HAL_RCC_GPIOB_CLK_ENABLE();
   __HAL_RCC_GPIOG_CLK_ENABLE();
+
+  /*Configure GPIO pin Output Level */
+  HAL_GPIO_WritePin(GPIOG, GPIO_PIN_9|GPIO_PIN_10|GPIO_PIN_11|GPIO_PIN_12
+                          |GPIO_PIN_13|GPIO_PIN_14, GPIO_PIN_RESET);
+
+  /*Configure GPIO pins : PG9 PG10 PG11 PG12
+                           PG13 PG14 */
+  GPIO_InitStruct.Pin = GPIO_PIN_9|GPIO_PIN_10|GPIO_PIN_11|GPIO_PIN_12
+                          |GPIO_PIN_13|GPIO_PIN_14;
+  GPIO_InitStruct.Mode = GPIO_MODE_OUTPUT_PP;
+  GPIO_InitStruct.Pull = GPIO_NOPULL;
+  GPIO_InitStruct.Speed = GPIO_SPEED_FREQ_HIGH;
+  HAL_GPIO_Init(GPIOG, &GPIO_InitStruct);
 
   /* USER CODE BEGIN MX_GPIO_Init_2 */
 
