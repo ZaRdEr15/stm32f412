@@ -31,7 +31,27 @@
 
 /* Private typedef -----------------------------------------------------------*/
 /* USER CODE BEGIN PTD */
+typedef struct
+{
+  uint32_t FreqHz;
+  uint32_t DutyPct;
+} PWMStateTypeDef;
 
+typedef struct
+{
+  bool Continuous;
+  uint32_t LastPrintTick;
+} ADCStateTypeDef;
+
+typedef struct
+{
+  bool Active;
+  bool StoredActive;
+  uint32_t StartTick;
+  uint8_t Waveform;
+  uint32_t FreqHz;
+  uint32_t PeriodMs;
+} DACStateTypeDef;
 /* USER CODE END PTD */
 
 /* Private define ------------------------------------------------------------*/
@@ -57,16 +77,14 @@ TIM_HandleTypeDef htim5;
 UART_HandleTypeDef huart2;
 
 /* USER CODE BEGIN PV */
-static uint32_t gStoredPWMFreqHz = FLASH_EMPTY_U32;
-static uint32_t gStoredDutyPct = FLASH_EMPTY_U32;
-static bool gAdcContinuous = false;
-static uint32_t gLastAdcPrintTick = 0U;
-static bool gStoredDACGeneration = false;
-static bool gDacGeneration = false;
-static uint32_t gDACStartTick = 0U;
-static uint32_t gDACPeriodMs = FLASH_EMPTY_U32;
-static uint32_t gDACFreqHz = FLASH_EMPTY_U32;
-static uint8_t gDACWaveform = FLASH_EMPTY_U8;
+static PWMStateTypeDef gPWMState = {.FreqHz = FLASH_EMPTY_U32, .DutyPct = FLASH_EMPTY_U32};
+static ADCStateTypeDef gADCState = {.Continuous = false, .LastPrintTick = 0U};
+static DACStateTypeDef gDACState = {.Active = false,
+                                    .StoredActive = false,
+                                    .StartTick = 0U,
+                                    .Waveform = FLASH_EMPTY_U8,
+                                    .FreqHz = FLASH_EMPTY_U32,
+                                    .PeriodMs = FLASH_EMPTY_U32};
 
 static const uint32_t kAdcPrintIntervalMs = 2000U;
 /* USER CODE END PV */
@@ -86,15 +104,33 @@ static void MX_TIM5_Init(void);
 /* Private user code ---------------------------------------------------------*/
 /* USER CODE BEGIN 0 */
 /**
-  * @brief Run DAC signal generation
+  * @brief Reports if flash write succeeded or not
+  * @param Status Flash write status
+  * @param OkMsg Message reported if write succeeded
+  * @retval None
+  */
+static void ReportFlashWriteStatus(HAL_StatusTypeDef Status, const char *OkMsg)
+{
+  if (Status == HAL_OK)
+  {
+    UART_SendMsg(&huart2, OkMsg);
+  }
+  else
+  {
+    UART_SendMsg(&huart2, "ERROR: Flash write failed\r\n");
+  }
+}
+
+/**
+  * @brief Run DAC signal generation and persist settings
   * @param Waveform Waveform type (sine|square|triangle)
   * @param FreqHz DAC signal frequency in Hertz
   * @param PeriodMs DAC signal duration in milliseconds
   * @retval None
   */
-static void RunDacStartSignal(DACWaveformTypeDef Waveform, uint32_t FreqHz, uint32_t PeriodMs)
+static void HandleDACStart(DACWaveformTypeDef Waveform, uint32_t FreqHz, uint32_t PeriodMs)
 {
-  if (gDacGeneration)
+  if (gDACState.Active)
   {
     UART_SendMsg(&huart2, "OK: DAC signal generation already started\r\n");
     return;
@@ -120,28 +156,130 @@ static void RunDacStartSignal(DACWaveformTypeDef Waveform, uint32_t FreqHz, uint
     }
     return;
   }
-  bool settings_changed = (Waveform != gDACWaveform) || (FreqHz != gDACFreqHz) ||
-                          (PeriodMs != gDACPeriodMs);
-  gDacGeneration = true;
-  gDACStartTick = HAL_GetTick();
-  gDACWaveform = Waveform;
-  gDACFreqHz = FreqHz;
-  gDACPeriodMs = PeriodMs;
+  bool settings_changed = (Waveform != gDACState.Waveform) || (FreqHz != gDACState.FreqHz) ||
+                          (PeriodMs != gDACState.PeriodMs);
+  gDACState.Active = true;
+  gDACState.StartTick = HAL_GetTick();
+  gDACState.Waveform = Waveform;
+  gDACState.FreqHz = FreqHz;
+  gDACState.PeriodMs = PeriodMs;
   if (settings_changed)
   {
-    if (QSPI_Flash_WriteDACSettings(&hqspi, Waveform, FreqHz, PeriodMs) == HAL_OK)
+    HAL_StatusTypeDef status = QSPI_Flash_WriteDACSettings(&hqspi, Waveform, FreqHz, PeriodMs);
+    ReportFlashWriteStatus(status, "OK: DAC signal generation started and setting saved to flash\r\n");
+    if (status == HAL_OK)
     {
-      gStoredDACGeneration = true;
-      UART_SendMsg(&huart2, "OK: DAC signal generation started and setting saved to flash\r\n");
-    }
-    else
-    {
-      UART_SendMsg(&huart2, "ERROR: Flash write failed\r\n");
+      gDACState.StoredActive = true;
     }
   }
   else
   {
     UART_SendMsg(&huart2, "OK: DAC signal generation started (unchanged)\r\n");
+  }
+}
+
+/**
+  * @brief Run PWM reset applying previously staged settings
+  * @param FreqHz PWM signal frequency in Hertz
+  * @param DutyPct PWM signal duty cycle in percentage (0-100)
+  * @retval None
+  */
+static void HandlePWMReset(uint32_t FreqHz, uint32_t DutyPct)
+{
+  PWMStatusTypeDef status = PWM_Set_Freq_Duty(&htim2, FreqHz, DutyPct);
+  if (status != PWM_OK)
+  {
+    if (status == PWM_ERR_FREQ_ZERO)
+    {
+      UART_SendMsg(&huart2, "ERROR: PWM frequency can't be 0\r\n");
+    }
+    else if (status == PWM_ERR_FREQ_TOO_HIGH)
+    {
+      UART_SendMsg(&huart2, "ERROR: PWM frequency too high\r\n");
+    }
+    else if (status == PWM_ERR_INVALID_DUTY)
+    {
+      UART_SendMsg(&huart2, "ERROR: PWM duty cycle incorrect (must be 0..100)\r\n");
+    }
+    return;
+  }
+  if ((FreqHz != gPWMState.FreqHz) || (DutyPct != gPWMState.DutyPct))
+  {
+    HAL_StatusTypeDef status = QSPI_Flash_WritePWMSettings(&hqspi, FreqHz, DutyPct);
+    ReportFlashWriteStatus(status, "OK: PWM settings applied and saved to flash\r\n");
+    if (status == HAL_OK)
+    {
+      gPWMState.FreqHz = FreqHz;
+      gPWMState.DutyPct = DutyPct;
+    }
+  }
+  else
+  {
+    UART_SendMsg(&huart2, "OK: PWM settings applied (unchanged)\r\n");
+  }
+}
+
+/**
+  * @brief Start ADC continuous reading
+  * @param None
+  * @retval None
+  */
+static void HandleADCStart(void)
+{
+  if (gADCState.Continuous)
+  {
+    UART_SendMsg(&huart2, "OK: ADC continuous reading already started\r\n");
+    return;
+  }
+  gADCState.Continuous = true;
+  gADCState.LastPrintTick = HAL_GetTick();  // Full interval before first reading
+  HAL_StatusTypeDef status = QSPI_Flash_WriteADCCont(&hqspi, gADCState.Continuous);
+  ReportFlashWriteStatus(status, "OK: ADC continuous reading started and saved to flash\r\n");
+}
+
+/**
+  * @brief Stop ADC continuous reading
+  * @param None
+  * @retval None
+  */
+static void HandleADCStop(void)
+{
+  if (!gADCState.Continuous)
+  {
+    UART_SendMsg(&huart2, "OK: ADC continuous reading already stopped\r\n");
+    return;
+  }
+  gADCState.Continuous = false;
+  HAL_StatusTypeDef status = QSPI_Flash_WriteADCCont(&hqspi, gADCState.Continuous);
+  ReportFlashWriteStatus(status, "OK: ADC continuous reading stopped and saved to flash\r\n");
+}
+
+/**
+  * @brief Stop DAC signal generation
+  * @param None
+  * @retval None
+  */
+static void HandleDACStop(void)
+{
+  if (!gDACState.Active && !gDACState.StoredActive)
+  {
+    UART_SendMsg(&huart2, "OK: DAC signal generation already stopped\r\n");
+    return;
+  }
+  if (DAC_StopSignal(&htim5) != DAC_OK)
+  {
+    UART_SendMsg(&huart2, "ERROR: DAC signal failed to stop\r\n");
+    return;
+  }
+  gDACState.Active = false;
+  gDACState.Waveform = 0U;
+  gDACState.FreqHz = 0U;
+  gDACState.PeriodMs = 0U;
+  HAL_StatusTypeDef status = QSPI_Flash_WriteDACSettings(&hqspi, 0U, 0U, 0U);
+  ReportFlashWriteStatus(status, "OK: DAC signal stopped and saved to flash\r\n");
+  if (status == HAL_OK)
+  {
+    gDACState.StoredActive = false;
   }
 }
 
@@ -155,112 +293,31 @@ static void RunCmdOperation(CmdTypeDef cmd)
   switch (cmd.Op)
   {
   case CMD_OP_PWM_SETTING:
+    // Last staged settings are saved in UART_Parse_Cmd()
     UART_SendMsg(&huart2, "OK: PWM settings staged\r\n");
     break;
   case CMD_OP_PWM_RESET:
   {
-    PWMStatusTypeDef status = PWM_Set_Freq_Duty(&htim2, cmd.FreqHz, cmd.DutyPct);
-    if (status != PWM_OK)
-    {
-      if (status == PWM_ERR_FREQ_ZERO)
-      {
-        UART_SendMsg(&huart2, "ERROR: PWM frequency can't be 0\r\n");
-      }
-      else if (status == PWM_ERR_FREQ_TOO_HIGH)
-      {
-        UART_SendMsg(&huart2, "ERROR: PWM frequency too high\r\n");
-      }
-      else if (status == PWM_ERR_INVALID_DUTY)
-      {
-        UART_SendMsg(&huart2, "ERROR: PWM duty cycle incorrect (must be 0..100)\r\n");
-      }
-      break;
-    }
-    if ((cmd.FreqHz != gStoredPWMFreqHz) || (cmd.DutyPct != gStoredDutyPct))
-    {
-      if (QSPI_Flash_WritePWMSettings(&hqspi, cmd.FreqHz, cmd.DutyPct) == HAL_OK)
-      {
-        gStoredPWMFreqHz = cmd.FreqHz;
-        gStoredDutyPct = cmd.DutyPct;
-        UART_SendMsg(&huart2, "OK: PWM settings applied and saved to flash\r\n");
-      }
-      else
-      {
-        UART_SendMsg(&huart2, "ERROR: Flash write failed\r\n");
-      }
-    }
-    else
-    {
-      UART_SendMsg(&huart2, "OK: PWM settings applied (unchanged)\r\n");
-    }
+    HandlePWMReset(cmd.FreqHz, cmd.DutyPct);
     break;
   }
   case CMD_OP_ADC_START:
-    if (gAdcContinuous)
-    {
-      UART_SendMsg(&huart2, "OK: ADC continuous reading already started\r\n");
-      break;
-    }
-    gAdcContinuous = true;
-    gLastAdcPrintTick = HAL_GetTick();  // Full interval before first reading
-    if (QSPI_Flash_WriteADCCont(&hqspi, gAdcContinuous) == HAL_OK)
-    {
-      UART_SendMsg(&huart2, "OK: ADC continuous reading started and saved to flash\r\n");
-    }
-    else
-    {
-      UART_SendMsg(&huart2, "ERROR: Flash write failed\r\n");
-    }
+    HandleADCStart();
     break;
   case CMD_OP_ADC_STOP:
-    if (!gAdcContinuous)
-    {
-      UART_SendMsg(&huart2, "OK: ADC continuous reading already stopped\r\n");
-      break;
-    }
-    gAdcContinuous = false;
-    if (QSPI_Flash_WriteADCCont(&hqspi, gAdcContinuous) == HAL_OK)
-    {
-      UART_SendMsg(&huart2, "OK: ADC continuous reading stopped and saved to flash\r\n");
-    }
-    else
-    {
-      UART_SendMsg(&huart2, "ERROR: Flash write failed\r\n");
-    }
+    HandleADCStop();
     break;
   case CMD_OP_DAC_SINE_START:
-    RunDacStartSignal(DAC_SINE, cmd.FreqHz, cmd.PeriodMs);
+    HandleDACStart(DAC_SINE, cmd.FreqHz, cmd.PeriodMs);
     break;
   case CMD_OP_DAC_SQUARE_START:
-    RunDacStartSignal(DAC_SQUARE, cmd.FreqHz, cmd.PeriodMs);
+    HandleDACStart(DAC_SQUARE, cmd.FreqHz, cmd.PeriodMs);
     break;
   case CMD_OP_DAC_TRIANGLE_START:
-    RunDacStartSignal(DAC_TRIANGLE, cmd.FreqHz, cmd.PeriodMs);
+    HandleDACStart(DAC_TRIANGLE, cmd.FreqHz, cmd.PeriodMs);
     break;
   case CMD_OP_DAC_STOP:
-    if (!gDacGeneration && !gStoredDACGeneration)
-    {
-      UART_SendMsg(&huart2, "OK: DAC signal generation already stopped\r\n");
-      break;
-    }
-    if (DAC_StopSignal(&htim5) != DAC_OK)
-    {
-      UART_SendMsg(&huart2, "ERROR: DAC signal failed to stop\r\n");
-      break;
-    }
-    gDacGeneration = false;
-    gDACWaveform = 0U;
-    gDACFreqHz = 0U;
-    gDACPeriodMs = 0U;
-    if (QSPI_Flash_WriteDACSettings(&hqspi, 0U, 0U, 0U) == HAL_OK)
-    {
-      gStoredDACGeneration = false;
-      UART_SendMsg(&huart2, "OK: DAC signal stopped and saved to flash\r\n");
-    }
-    else
-    {
-      UART_SendMsg(&huart2, "ERROR: Flash write failed\r\n");
-    }
+    HandleDACStop();
     break;
   }
 }
@@ -270,13 +327,13 @@ static void RunCmdOperation(CmdTypeDef cmd)
   * @param None
   * @retval None
   */
-static void DacUpdatePeriod(void)
+static void DACUpdatePeriod(void)
 {
-  if (!gDacGeneration || (gDACPeriodMs == 0U))
+  if (!gDACState.Active || (gDACState.PeriodMs == 0U))
   {
     return;
   }
-  if ((HAL_GetTick() - gDACStartTick) >= gDACPeriodMs)
+  if ((HAL_GetTick() - gDACState.StartTick) >= gDACState.PeriodMs)
   {
     if (DAC_StopSignal(&htim5) != DAC_OK)
     {
@@ -284,7 +341,7 @@ static void DacUpdatePeriod(void)
     }
     else
     {
-      gDacGeneration = false;
+      gDACState.Active = false;
       UART_SendMsg(&huart2, "OK: DAC signal stopped after period elapsed\r\n");
     }
   }
@@ -295,12 +352,13 @@ static void DacUpdatePeriod(void)
   * @param None
   * @retval None
   */
-static void RunAdcContinuous(void)
+static void RunADCContinuous(void)
 {
   uint32_t adc_print_tick = HAL_GetTick();
-  if (gAdcContinuous && !UART_InputInProgress() &&((adc_print_tick - gLastAdcPrintTick) >= kAdcPrintIntervalMs))
+  if (gADCState.Continuous && !UART_InputInProgress() &&
+      ((adc_print_tick - gADCState.LastPrintTick) >= kAdcPrintIntervalMs))
   {
-    gLastAdcPrintTick = adc_print_tick;
+    gADCState.LastPrintTick = adc_print_tick;
     float temp_c = 0.0f;
     if (ADC_ReadTempCelsius(&hadc1, &temp_c) == ADC_OK)
     {
@@ -325,36 +383,37 @@ static void RunAdcContinuous(void)
   */
 static void ReadFlashMemory(void)
 {
-  if (QSPI_Flash_ReadPWMSettings(&hqspi, &gStoredPWMFreqHz, &gStoredDutyPct) != HAL_OK)
+  if (QSPI_Flash_ReadPWMSettings(&hqspi, &gPWMState.FreqHz, &gPWMState.DutyPct) != HAL_OK)
   {
     Error_Handler();
   }
-  if ((gStoredPWMFreqHz == FLASH_EMPTY_U32) || (gStoredDutyPct == FLASH_EMPTY_U32) ||
-      (gStoredPWMFreqHz == 0U) || (gStoredDutyPct > 100U))
+  if ((gPWMState.FreqHz == FLASH_EMPTY_U32) || (gPWMState.DutyPct == FLASH_EMPTY_U32) ||
+      (gPWMState.FreqHz == 0U) || (gPWMState.DutyPct > 100U))
   {
-    gStoredPWMFreqHz = kDefaultPWMFreqHz;
-    gStoredDutyPct = kDefaultPWMDutyPct;
-    if (QSPI_Flash_WritePWMSettings(&hqspi, gStoredPWMFreqHz, gStoredDutyPct) != HAL_OK)
+    gPWMState.FreqHz = kDefaultPWMFreqHz;
+    gPWMState.DutyPct = kDefaultPWMDutyPct;
+    if (QSPI_Flash_WritePWMSettings(&hqspi, gPWMState.FreqHz, gPWMState.DutyPct) != HAL_OK)
     {
       Error_Handler();
     }
   }
-  if (QSPI_Flash_ReadADCCont(&hqspi, &gAdcContinuous) != HAL_OK)
+  if (QSPI_Flash_ReadADCCont(&hqspi, &gADCState.Continuous) != HAL_OK)
   {
     Error_Handler();
   }
-  if (QSPI_Flash_ReadDACSettings(&hqspi, &gDACWaveform, &gDACFreqHz, &gDACPeriodMs) != HAL_OK)
+  if (QSPI_Flash_ReadDACSettings(&hqspi, &gDACState.Waveform, &gDACState.FreqHz, &gDACState.PeriodMs) != HAL_OK)
   {
     Error_Handler();
   }
-  if ((gDACWaveform == FLASH_EMPTY_U8) || (gDACFreqHz == FLASH_EMPTY_U32) ||
-      (gDACPeriodMs == FLASH_EMPTY_U32))
+  if ((gDACState.Waveform == FLASH_EMPTY_U8) || (gDACState.FreqHz == FLASH_EMPTY_U32) ||
+      (gDACState.PeriodMs == FLASH_EMPTY_U32))
   {
-    gDACFreqHz = 0U;
-    gDACPeriodMs = 0U;
+    gDACState.Waveform = 0U;
+    gDACState.FreqHz = 0U;
+    gDACState.PeriodMs = 0U;
   }
-  gDacGeneration = (gDACFreqHz > 0U) ? true : false;
-  gStoredDACGeneration = gDacGeneration;
+  gDACState.Active = (gDACState.FreqHz > 0U) ? true : false;
+  gDACState.StoredActive = gDACState.Active;
 }
 /* USER CODE END 0 */
 
@@ -394,8 +453,8 @@ int main(void)
   MX_TIM5_Init();
   /* USER CODE BEGIN 2 */
   ReadFlashMemory();
-  UART_Set_Last_PWM(gStoredPWMFreqHz, gStoredDutyPct);
-  if (PWM_Set_Freq_Duty(&htim2, gStoredPWMFreqHz, gStoredDutyPct) != PWM_OK)
+  UART_Set_Last_PWM(gPWMState.FreqHz, gPWMState.DutyPct);
+  if (PWM_Set_Freq_Duty(&htim2, gPWMState.FreqHz, gPWMState.DutyPct) != PWM_OK)
   {
     Error_Handler();
   }
@@ -407,13 +466,13 @@ int main(void)
   {
     Error_Handler();
   }
-  if (gDacGeneration)
+  if (gDACState.Active)
   {
-    if (DAC_StartSignal(&htim5, gDACWaveform, gDACFreqHz, gDACPeriodMs) != DAC_OK)
+    if (DAC_StartSignal(&htim5, gDACState.Waveform, gDACState.FreqHz, gDACState.PeriodMs) != DAC_OK)
     {
       Error_Handler();
     }
-    gDACStartTick = HAL_GetTick();
+    gDACState.StartTick = HAL_GetTick();
     UART_SendMsg(&huart2, "OK: DAC signal generation started from saved settings in flash\r\n");
   }
   /* USER CODE END 2 */
@@ -437,8 +496,8 @@ int main(void)
       UART_SendMsg(&huart2, "ERROR: Invalid command\r\n");
       break;
     }
-    RunAdcContinuous();
-    DacUpdatePeriod();
+    RunADCContinuous();
+    DACUpdatePeriod();
     /* USER CODE END WHILE */
 
     /* USER CODE BEGIN 3 */
