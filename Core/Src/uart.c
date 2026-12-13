@@ -70,6 +70,14 @@ static bool UART_OnlyTrailingWhitespace(const char *tail)
 static CmdStatusTypeDef UART_ParseU32(const char *str, char **end, uint32_t *out)
 {
   errno = 0;
+  while (*str && isspace((unsigned char)*str))
+  {
+    str++;
+  }
+  if (*str == '-')
+  {
+    return CMD_ERR_INVALID;
+  }
   uint32_t val = strtoul(str, end, 10);
   if (errno == ERANGE)
   {
@@ -176,10 +184,13 @@ CmdStatusTypeDef UART_Parse_Cmd(CmdTypeDef *cmd)
   {
     return CMD_NO_DATA;
   }
+  char cmd_str[CMD_MAX_LEN];
+  strncpy(cmd_str, gCmdStr, CMD_MAX_LEN);
+  cmd_str[CMD_MAX_LEN - 1U] = '\0';
   gCmdReady = false;
-  if (strncmp(gCmdStr, kPWMCmdReset, STR_LEN(kPWMCmdReset)) == 0U)
+  if (strncmp(cmd_str, kPWMCmdReset, STR_LEN(kPWMCmdReset)) == 0U)
   {
-    if (!UART_OnlyTrailingWhitespace(gCmdStr + STR_LEN(kPWMCmdReset)))
+    if (!UART_OnlyTrailingWhitespace(cmd_str + STR_LEN(kPWMCmdReset)))
     {
       return CMD_ERR_INVALID;
     }
@@ -188,11 +199,11 @@ CmdStatusTypeDef UART_Parse_Cmd(CmdTypeDef *cmd)
     cmd->DutyPct = gLastDutyPct;
     return CMD_OK;
   }
-  else if (strncmp(gCmdStr, kPWMCmdStart, STR_LEN(kPWMCmdStart)) == 0U)
+  else if (strncmp(cmd_str, kPWMCmdStart, STR_LEN(kPWMCmdStart)) == 0U)
   {
     char *end1 = NULL;
     char *end2 = NULL;
-    const char *p1 = gCmdStr + STR_LEN(kPWMCmdStart);
+    const char *p1 = cmd_str + STR_LEN(kPWMCmdStart);
     uint32_t freq_hz;
     CmdStatusTypeDef status = UART_ParseU32(p1, &end1, &freq_hz);
     if (status != CMD_OK)
@@ -215,36 +226,36 @@ CmdStatusTypeDef UART_Parse_Cmd(CmdTypeDef *cmd)
     cmd->Op = CMD_OP_PWM_SETTING;
     return CMD_OK;
   }
-  else if (strncmp(gCmdStr, kADCCmdStart, STR_LEN(kADCCmdStart)) == 0U)
+  else if (strncmp(cmd_str, kADCCmdStart, STR_LEN(kADCCmdStart)) == 0U)
   {
-    if (!UART_OnlyTrailingWhitespace(gCmdStr + STR_LEN(kADCCmdStart)))
+    if (!UART_OnlyTrailingWhitespace(cmd_str + STR_LEN(kADCCmdStart)))
     {
       return CMD_ERR_INVALID;
     }
     cmd->Op = CMD_OP_ADC_START;
     return CMD_OK;
   }
-  else if (strncmp(gCmdStr, kADCCmdStop, STR_LEN(kADCCmdStop)) == 0U)
+  else if (strncmp(cmd_str, kADCCmdStop, STR_LEN(kADCCmdStop)) == 0U)
   {
-    if (!UART_OnlyTrailingWhitespace(gCmdStr + STR_LEN(kADCCmdStop)))
+    if (!UART_OnlyTrailingWhitespace(cmd_str + STR_LEN(kADCCmdStop)))
     {
       return CMD_ERR_INVALID;
     }
     cmd->Op = CMD_OP_ADC_STOP;
     return CMD_OK;
   }
-  else if (strncmp(gCmdStr, kDACCmdStop, STR_LEN(kDACCmdStop)) == 0U)
+  else if (strncmp(cmd_str, kDACCmdStop, STR_LEN(kDACCmdStop)) == 0U)
   {
-    if (!UART_OnlyTrailingWhitespace(gCmdStr + STR_LEN(kDACCmdStop)))
+    if (!UART_OnlyTrailingWhitespace(cmd_str + STR_LEN(kDACCmdStop)))
     {
       return CMD_ERR_INVALID;
     }
     cmd->Op = CMD_OP_DAC_STOP;
     return CMD_OK;
   }
-  else if (strncmp(gCmdStr, kDACCmdStart, STR_LEN(kDACCmdStart)) == 0U)
+  else if (strncmp(cmd_str, kDACCmdStart, STR_LEN(kDACCmdStart)) == 0U)
   {
-    const char *wave = gCmdStr + STR_LEN(kDACCmdStart);
+    const char *wave = cmd_str + STR_LEN(kDACCmdStart);
     const char *p1;
     if (strncmp(wave, kDACCmdWaveSine, STR_LEN(kDACCmdWaveSine)) == 0U)
     {
