@@ -122,9 +122,8 @@ void HAL_UART_RxCpltCallback(UART_HandleTypeDef *huart)
   switch (gRxByte)
   {
   case '\n':
-    break;  // Ignore
   case '\r':
-    if (!gCmdReady)
+    if ((gCmdStrIdx > 0U) && !gCmdReady)
     {
       gCmdStr[gCmdStrIdx] = '\0';
       gCmdReady = true;
