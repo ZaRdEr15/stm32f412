@@ -26,6 +26,7 @@
 #include "quadspi.h"
 #include "adc.h"
 #include "dac.h"
+#include "tft.h"
 #include <stdio.h>
 /* USER CODE END Includes */
 
@@ -479,6 +480,8 @@ int main(void)
     gDACState.StartTick = HAL_GetTick();
     UART_SendMsg(&huart2, "OK: DAC signal generation started from saved settings in flash\r\n");
   }
+  TFT_Init();
+  TFT_TestStrips();
   /* USER CODE END 2 */
 
   /* Infinite loop */
@@ -867,10 +870,10 @@ static void MX_FSMC_Init(void)
   hsram1.Init.WriteFifo = FSMC_WRITE_FIFO_ENABLE;
   hsram1.Init.PageSize = FSMC_PAGE_SIZE_NONE;
   /* Timing */
-  Timing.AddressSetupTime = 15;
+  Timing.AddressSetupTime = 1;
   Timing.AddressHoldTime = 15;
-  Timing.DataSetupTime = 255;
-  Timing.BusTurnAroundDuration = 15;
+  Timing.DataSetupTime = 3;
+  Timing.BusTurnAroundDuration = 1;
   Timing.CLKDivision = 16;
   Timing.DataLatency = 17;
   Timing.AccessMode = FSMC_ACCESS_MODE_A;
