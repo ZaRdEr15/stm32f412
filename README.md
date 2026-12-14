@@ -91,6 +91,20 @@ Highlight code you wish to format, then press **Ctrl + K, Ctrl + F**.
 > [!NOTE]
 > Formatting rules are defined in *.clang-format*. Learn more about formatting options in the [Clang documentation.](https://clang.llvm.org/docs/ClangFormatStyleOptions.html)
 
+## Roadmap
+
+### TFT & JPEG Display Task Status
+Work on the third task is partially complete: 16-bit FSMC and basic 240x240 TFT rendering (*TFT_Init()*, and horizontal strip drawing) are working. The remaining steps to complete the full pipeline are:
+
+- [x] **FSMC & basic TFT bring-up:** Configured 16-bit FSMC Bank 1 and verified backlight, reset, colors, and strip rendering on the 240x240 LCD.
+- [ ] **Clock configuration for USB:** Increase `SYSCLK` (e.g., to 96 MHz) so the 48 MHz USB clock requirement is met.
+- [ ] **USB mass storage & filesystem:** Enable `USB_OTG_FS` (Device only), `USB_DEVICE` Middleware with **MSC**, and **FATFS** Middleware to read image files from storage.
+- [ ] **QUADSPI optimization:** Optimize QUADSPI access using quad-mode commands when storing/reading data on flash.
+- [ ] **LibJPEG strip decoding:** Add **LIBJPEG** from Middleware and decode images in horizontal strips rather than buffering a full frame in SRAM.
+- [ ] **Stack & memory sizing:** Review and increase stack/buffer sizes if needed once **FATFS** and **LibJPEG** are integrated.
+- [ ] **DMA acceleration:** Enable DMA transfers after core functionality and any timing/bus issues are resolved.
+
+
 ## Debugging
 1. Connect STM32F412G-DISCO board to PC via USB to CN6 connector.
 2. Press **F5** to start debugging.
